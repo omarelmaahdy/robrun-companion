@@ -1025,7 +1025,7 @@
       renderFilterStyles();
       renderWires();
       updateNodesVisuals(totals);
-      if (state.selectedId) renderInspector();
+      renderInspector();
       if (!document.getElementById('breakdownModal').classList.contains('hidden')) renderBreakdownModal();
     }
 
@@ -1136,9 +1136,14 @@
 
     viewportEl.addEventListener('pointerup', e => {
       if (!isDragging) return;
+      const moved = Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY);
       isDragging = false;
       viewportEl.classList.remove('dragging');
       try { viewportEl.releasePointerCapture(e.pointerId); } catch (err) {}
+      if (moved < 5 && state.selectedId && !e.target.closest('.tree-node, #inspectorDrawer')) {
+        state.selectedId = null;
+        updateUI();
+      }
     });
 
     viewportEl.addEventListener('wheel', e => {
