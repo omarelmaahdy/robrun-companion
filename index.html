@@ -1,0 +1,1353 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ROB RUN — Larry's Shipments Tree &amp; Shop Calculator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            obsidian: '#080C12',
+            panel: '#111827',
+            surface: '#161F30',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: #080C12;
+      color: #F1F5F9;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #0B101A; }
+    ::-webkit-scrollbar-thumb { background: #263348; border-radius: 9999px; }
+
+    /* Dotted tactical grid background */
+    #viewport {
+      background-color: #080C12;
+      background-image:
+        radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+        radial-gradient(circle at 50% 50%, rgba(163, 230, 53, 0.05), transparent 60%);
+      background-size: 28px 28px, 100% 100%;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    #viewport.dragging { cursor: grabbing; }
+
+    #world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+    #world.smooth {
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Rarity styling on tree nodes */
+    .r-bar-1 { background: #64748B; }
+    .r-bar-2 { background: #22C55E; }
+    .r-bar-4 { background: #A855F7; }
+    .r-bar-5 { background: #F59E0B; }
+    .r-bar-6 { background: #F43F5E; }
+
+    .r-box-1 { border-color: rgba(148, 163, 184, 0.35); background: linear-gradient(145deg, rgba(148,163,184,0.12), rgba(15,23,42,0.92)); }
+    .r-box-2 { border-color: rgba(34, 197, 94, 0.48); background: linear-gradient(145deg, rgba(34,197,94,0.16), rgba(15,23,42,0.92)); }
+    .r-box-4 { border-color: rgba(168, 85, 247, 0.52); background: linear-gradient(145deg, rgba(168,85,247,0.18), rgba(15,23,42,0.92)); }
+    .r-box-5 { border-color: rgba(245, 158, 11, 0.56); background: linear-gradient(145deg, rgba(245,158,11,0.20), rgba(15,23,42,0.92)); }
+    .r-box-6 { border-color: rgba(244, 63, 94, 0.62); background: linear-gradient(145deg, rgba(244,63,94,0.22), rgba(15,23,42,0.92)); }
+
+    .tree-node {
+      position: absolute;
+      width: 152px;
+      height: 166px;
+      transform: translate(-50%, -50%);
+      border-radius: 14px;
+      background: #111827;
+      border: 1.5px solid #243044;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.18s ease;
+    }
+    .tree-node:hover {
+      border-color: #475569;
+      z-index: 20;
+    }
+    .tree-node.is-selected {
+      border-color: #38BDF8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35), 0 10px 28px rgba(0, 0, 0, 0.6);
+      z-index: 25;
+    }
+    .tree-node.is-unlock {
+      border-color: rgba(163, 230, 53, 0.65);
+    }
+    .tree-node.is-buy:not(.is-unlock) {
+      border-color: rgba(245, 158, 11, 0.65);
+    }
+    .tree-node.is-dimmed {
+      opacity: 0.18;
+    }
+    .tree-node.is-match {
+      box-shadow: 0 0 0 2.5px #A3E635, 0 0 22px rgba(163, 230, 53, 0.45);
+      z-index: 22;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden antialiased selection:bg-lime-400/30 selection:text-lime-200">
+
+  <!-- Sticky Top HUD -->
+  <header class="shrink-0 z-40 border-b border-slate-800/90 bg-obsidian/95 backdrop-blur-md">
+    <div class="px-3 sm:px-4 py-2.5 flex flex-col gap-2">
+      <!-- Row 1: Brand + Live Totals + Actions -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-lime-400 to-emerald-600 flex items-center justify-center text-slate-950 font-extrabold shadow-lg shadow-lime-500/20 shrink-0">
+            <i data-lucide="git-fork" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white truncate">ROB RUN — Larry's Tree</h1>
+              <span class="hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">174 items</span>
+            </div>
+            <p class="text-[11px] text-slate-400 truncate hidden md:block">Tick Unlock (U) or Buy (B) under any node · Click item for description &amp; stats</p>
+          </div>
+        </div>
+
+        <!-- Totals Strip -->
+        <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <div class="rounded-xl bg-panel border border-lime-500/30 px-2.5 py-1.5 flex items-center gap-2">
+            <span class="text-[10px] font-bold uppercase text-lime-400">Unlock</span>
+            <span id="unlockTotalDisplay" class="text-xs sm:text-sm font-extrabold text-lime-300 tabular-nums">$0</span>
+            <span id="unlockCountBadge" class="text-[10px] text-slate-400 hidden sm:inline">(0)</span>
+          </div>
+
+          <div class="rounded-xl bg-panel border border-amber-500/30 px-2.5 py-1.5 flex items-center gap-2">
+            <span class="text-[10px] font-bold uppercase text-amber-400">Buy</span>
+            <span id="buyTotalDisplay" class="text-xs sm:text-sm font-extrabold text-amber-300 tabular-nums">$0</span>
+            <span id="buyCountBadge" class="text-[10px] text-slate-400 hidden sm:inline">(0)</span>
+          </div>
+
+          <div class="rounded-xl bg-slate-800/90 border border-slate-600/80 px-2.5 sm:px-3 py-1.5 flex items-center gap-2">
+            <span class="text-[10px] font-bold uppercase text-slate-300">Total</span>
+            <span id="grandTotalDisplay" class="text-xs sm:text-sm font-extrabold text-white tabular-nums">$0</span>
+            <span id="reqBadgesMini" class="text-[10px] text-sky-300 font-semibold hidden lg:inline"></span>
+          </div>
+
+          <button id="openBreakdownBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="receipt" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Breakdown</span>
+          </button>
+          <button id="resetAllBtn" type="button" title="Untick all items" class="inline-flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/40 border border-slate-700 text-slate-300 transition cursor-pointer">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 2: Branch Jump Tabs + Search + Filters -->
+      <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+        <!-- Branch Quick-Jump Pills -->
+        <nav aria-label="Jump to Shipment Branch" id="branchBar" class="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 shrink-0"></nav>
+
+        <!-- Search & Filter Controls -->
+        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+          <!-- Search with quick-jump dropdown -->
+          <div class="relative w-48 sm:w-52">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input
+              id="searchInput"
+              type="text"
+              placeholder="Find item on tree..."
+              class="w-full pl-8 pr-7 py-1.5 rounded-lg bg-panel border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-lime-400/70"
+            />
+            <button id="clearSearchBtn" type="button" class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-white cursor-pointer">
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+            <div id="searchDropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-64 overflow-y-auto rounded-xl bg-panel border border-slate-700 shadow-2xl z-50 divide-y divide-slate-800"></div>
+          </div>
+
+          <!-- Tier Filter -->
+          <div class="inline-flex rounded-lg bg-panel border border-slate-700/80 p-0.5" role="group" aria-label="Tier filter">
+            <button data-tier="all" class="tier-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer">All</button>
+            <button data-tier="0" class="tier-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer">Any</button>
+            <button data-tier="1" class="tier-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer">I</button>
+            <button data-tier="2" class="tier-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer">II</button>
+            <button data-tier="3" class="tier-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer">III</button>
+          </div>
+
+          <!-- Selection Filter -->
+          <select id="selectionFilter" aria-label="Selection filter" class="px-2 py-1.5 rounded-lg bg-panel border border-slate-700/80 text-[11px] font-semibold text-slate-200 focus:outline-none">
+            <option value="all">All Nodes</option>
+            <option value="selected">Ticked Only</option>
+            <option value="unselected">Unticked Only</option>
+          </select>
+
+          <!-- Auto-prereqs toggle -->
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-panel border border-slate-700/80 text-[11px] text-slate-300 cursor-pointer hover:border-slate-600 select-none">
+            <input id="autoPrereqsToggle" type="checkbox" class="accent-lime-400 w-3.5 h-3.5 rounded cursor-pointer" />
+            <span>Auto-prereqs</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Interactive Tree Canvas Viewport -->
+  <div class="relative flex-1 w-full overflow-hidden">
+    <div id="viewport" class="relative w-full h-full overflow-hidden">
+      <div id="world">
+        <!-- SVG Connection Wires Layer -->
+        <svg id="wiresSvg" class="absolute top-0 left-0 overflow-visible pointer-events-none" width="1" height="1"></svg>
+        <!-- Nodes & Headers Layer -->
+        <div id="nodesLayer" class="absolute top-0 left-0"></div>
+      </div>
+    </div>
+
+    <!-- Floating Bottom-Left Zoom & Pan Controls -->
+    <div class="absolute bottom-4 left-3 sm:left-4 z-30 flex items-center gap-1.5">
+      <div class="inline-flex items-center rounded-xl bg-panel/95 border border-slate-700/90 shadow-xl backdrop-blur-md p-1 gap-0.5">
+        <button id="zoomOutBtn" type="button" title="Zoom out" class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="minus" class="w-4 h-4"></i>
+        </button>
+        <span id="zoomLabel" class="px-2 text-xs font-bold text-slate-200 tabular-nums min-w-[46px] text-center">62%</span>
+        <button id="zoomInBtn" type="button" title="Zoom in" class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <button id="centerLarryBtn" type="button" title="Center on Larry" class="px-2.5 py-2 rounded-xl bg-panel/95 hover:bg-slate-800 border border-slate-700/90 text-xs font-semibold text-slate-200 shadow-xl backdrop-blur-md cursor-pointer">
+        Larry
+      </button>
+      <button id="fitAllBtn" type="button" title="Fit entire tree" class="px-2.5 py-2 rounded-xl bg-panel/95 hover:bg-slate-800 border border-slate-700/90 text-xs font-semibold text-slate-200 shadow-xl backdrop-blur-md cursor-pointer">
+        Fit All
+      </button>
+    </div>
+
+    <!-- Floating Bottom-Center Attribution Pill (desktop) -->
+    <div class="hidden md:flex absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-panel/85 border border-slate-800 text-[11px] text-slate-400 backdrop-blur-md items-center gap-1.5">
+      <span>Drag to pan · Scroll to zoom · Data &amp; icons:</span>
+      <a href="https://metaforge.app/rob-run/shipments" target="_blank" rel="noopener noreferrer" class="text-lime-400 hover:text-lime-300 underline underline-offset-2 font-semibold">metaforge.app</a>
+    </div>
+
+    <!-- Floating Item Inspector Drawer (Right side on desktop, bottom sheet on mobile) -->
+    <aside id="inspectorDrawer" class="hidden absolute z-30 bottom-3 left-3 right-3 sm:left-auto sm:top-3 sm:bottom-3 sm:right-3 sm:w-80 md:w-96 rounded-2xl bg-panel/96 border border-slate-700/90 shadow-2xl backdrop-blur-md flex-col overflow-hidden max-h-[62vh] sm:max-h-none">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 shrink-0">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Item Details</span>
+        <button id="closeInspectorBtn" type="button" class="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="inspectorBody" class="p-4 overflow-y-auto space-y-4"></div>
+    </aside>
+  </div>
+
+  <!-- Breakdown & Receipt Modal -->
+  <div id="breakdownModal" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-sm">
+    <div class="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-panel border border-slate-700 shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <i data-lucide="receipt" class="w-5 h-5 text-lime-400"></i>
+          <h2 class="text-base sm:text-lg font-bold text-white">Plan Summation Breakdown</h2>
+        </div>
+        <button id="closeBreakdownBtn" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div id="breakdownBody" class="p-5 overflow-y-auto space-y-5"></div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-800 bg-obsidian/70">
+        <button id="modalResetBtn" type="button" class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-semibold transition cursor-pointer">
+          Reset Entire Plan
+        </button>
+        <div class="flex items-center gap-2">
+          <button id="copyPlanBtn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            <span>Copy Summary</span>
+          </button>
+          <button id="closeBreakdownFooterBtn" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-16 right-4 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200">
+    <div class="px-3.5 py-2 rounded-xl bg-slate-900 border border-lime-400/40 text-xs font-semibold text-white shadow-xl flex items-center gap-2">
+      <i data-lucide="check-circle-2" class="w-4 h-4 text-lime-400"></i>
+      <span id="toastMsg">Updated</span>
+    </div>
+  </div>
+
+  <script>
+    const TREE = {"larry":{"x":-44,"name":"Larry","text":"A Black Market legend. Can bribe anyone and set up Shipments of any goods."},"categories":[{"id":"custom_node_documents","label":"Documents","x":-1827,"up":true},{"id":"custom_node_cars","label":"Vehicles","x":-1305,"up":false},{"id":"custom_node_houses","label":"Construction","x":-696,"up":true},{"id":"custom_node_ammo","label":"Weapons","x":1479,"up":false},{"id":"custom_node_furniture","label":"Furnishings","x":696,"up":true},{"id":"custom_node_gears","label":"Gear","x":3219,"up":false},{"id":"custom_node_farm","label":"Production","x":2436,"up":true},{"id":"custom_node_gadjets","label":"Gadgets","x":4002,"up":true},{"id":"shop_direct","label":"Direct Shop","x":4524,"up":false}],"items":[{"id":"settlement_sale_1","slug":"settlement-title-1","name":"Settlement Title","category":"custom_node_documents","rarity":2,"tier":null,"years":0,"unlockCost":100000,"buyPrice":200000,"sellPrice":80000,"icon":"settlement_sale_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":true,"requires":[],"requiresNames":[],"desc":"Allows you to purchase a settlement in a level 1 district.\n\nThe owner of a settlement can obtain a land plot there free of charge, rent out plots to other players, and collect taxes on their financial transactions.","stats":[],"x":-2175,"y":-425},{"id":"plot_sale_1","slug":"land-plot-title-1","name":"Plot document","category":"custom_node_documents","rarity":2,"tier":null,"years":0,"unlockCost":50000,"buyPrice":100000,"sellPrice":40000,"icon":"plot_sale_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":true,"requires":[],"requiresNames":[],"desc":"Allows you to rent a land plot in a settlement of a level 1 district and grants access to new items.\n\nYou can only rent a plot in a settlement that has an owner.","stats":[],"x":-2001,"y":-425},{"id":"police_badge_1","slug":"sergeants-badge","name":"Sergeant's Badge","category":"custom_node_documents","rarity":2,"tier":1,"years":0,"unlockCost":30000,"buyPrice":8000,"sellPrice":800,"icon":"police_badge_1","type":"Tool","size":"1 \u00d7 1","stack":10,"isNew":false,"requires":[],"requiresNames":[],"desc":"Allows you to select the Sergeant's equipment one time while on Police duty. Can be bartered.","stats":[],"x":-1827,"y":-425},{"id":"settlement_sale_2","slug":"settlement-title-2","name":"Settlement Title","category":"custom_node_documents","rarity":4,"tier":1,"years":0,"unlockCost":500000,"buyPrice":2000000,"sellPrice":800000,"icon":"settlement_sale_2","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["settlement_sale_1"],"requiresNames":["Settlement Title"],"desc":"Allows you to purchase a settlement in a level 2 district.\n\nThe owner of a settlement can obtain a land plot there free of charge, rent out plots to other players, and collect taxes on their financial transactions.","stats":[],"x":-2175,"y":-637},{"id":"plot_sale_2","slug":"land-plot-title-2","name":"Plot document","category":"custom_node_documents","rarity":4,"tier":1,"years":0,"unlockCost":200000,"buyPrice":800000,"sellPrice":320000,"icon":"plot_sale_2","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["plot_sale_1"],"requiresNames":["Plot document"],"desc":"Allows you to rent a land plot in a settlement of a level 2 district and grants access to new items.\n\nYou can only rent a plot in a settlement that has an owner.","stats":[],"x":-2001,"y":-637},{"id":"settlement_sale_3","slug":"settlement-title-3","name":"Settlement Title","category":"custom_node_documents","rarity":5,"tier":2,"years":0,"unlockCost":2000000,"buyPrice":6000000,"sellPrice":2400000,"icon":"settlement_sale_3","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["settlement_sale_2"],"requiresNames":["Settlement Title"],"desc":"Allows you to purchase a settlement in a level 3 district.\n\nThe owner of a settlement can obtain a land plot there free of charge, rent out plots to other players, and collect taxes on their financial transactions.","stats":[],"x":-2175,"y":-850},{"id":"plot_sale_3","slug":"land-plot-title-3","name":"Plot document","category":"custom_node_documents","rarity":5,"tier":2,"years":0,"unlockCost":1000000,"buyPrice":2000000,"sellPrice":800000,"icon":"plot_sale_3","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["plot_sale_2"],"requiresNames":["Plot document"],"desc":"Allows you to rent a land plot in a settlement of a level 3 district and grants access to new items.\n\nYou can only rent a plot in a settlement that has an owner.","stats":[],"x":-2001,"y":-850},{"id":"police_badge_2","slug":"lieutenants-badge","name":"Lieutenant's Badge","category":"custom_node_documents","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":40000,"sellPrice":4000,"icon":"police_badge_2","type":"Tool","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["police_badge_1"],"requiresNames":["Sergeant's Badge"],"desc":"Allows you to select the Lieutenant's equipment one time while on Police duty.","stats":[],"x":-1827,"y":-850},{"id":"police_badge_3","slug":"captains-badge","name":"Captain's Badge","category":"custom_node_documents","rarity":5,"tier":3,"years":0,"unlockCost":500000,"buyPrice":100000,"sellPrice":10000,"icon":"police_badge_3","type":"Tool","size":"1 \u00d7 1","stack":3,"isNew":false,"requires":["police_badge_2"],"requiresNames":["Lieutenant's Badge"],"desc":"Allows you to select the Captain's equipment one time while on Police duty.","stats":[],"x":-1827,"y":-1274},{"id":"fukurou_tensa","slug":"fukurou-tensa","name":"Fukurou Tensa","category":"custom_node_cars","rarity":2,"tier":1,"years":0,"unlockCost":50000,"buyPrice":200000,"sellPrice":80000,"icon":"fukurou_tensa","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"An affordable car for everyday use.","stats":[["Top speed","30"],["Acceleration","40"],["Handling","30"],["Inventory rows","2"],["Row upgrade slots","1"],["Cargo slots","1"]],"x":-1305,"y":425},{"id":"longhorn_van","slug":"longhorn-van","name":"Longhorn Van","category":"custom_node_cars","rarity":2,"tier":1,"years":0,"unlockCost":50000,"buyPrice":180000,"sellPrice":72000,"icon":"longhorn_van","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A spacious van for transporting your catch.","stats":[["Top speed","30"],["Acceleration","20"],["Handling","30"],["Inventory rows","8"],["Row upgrade slots","2"],["Cargo slots","6"]],"x":-609,"y":425},{"id":"car_ecu_1","slug":"ecu","name":"ECU","category":"custom_node_cars","rarity":2,"tier":1,"years":0,"unlockCost":30000,"buyPrice":14000,"sellPrice":5600,"icon":"car_ecu_1","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["fukurou_tensa"],"requiresNames":["Fukurou Tensa"],"desc":"Provides better performance. The installed modification will not drop upon death.","stats":[["Affects","Top speed"]],"x":-1653,"y":637},{"id":"car_inventory_1","slug":"trunk-bags","name":"Trunk Bags","category":"custom_node_cars","rarity":2,"tier":1,"years":0,"unlockCost":20000,"buyPrice":1200,"sellPrice":480,"icon":"car_inventory_1","type":"Car Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["longhorn_van"],"requiresNames":["Longhorn Van"],"desc":"Increases trunk capacity. The installed modification will not drop upon death.","stats":[["Extra trunk rows","1"]],"x":-435,"y":637},{"id":"car_steering_rack_1","slug":"steering-rack","name":"Steering Rack","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":100000,"buyPrice":68000,"sellPrice":27200,"icon":"car_steering_rack_1","type":"Car Upgrade","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["fukurou_tensa"],"requiresNames":["Fukurou Tensa"],"desc":"Improves handling and control. The installed modification will not drop upon death.","stats":[["Affects","Handling"]],"x":-1827,"y":850},{"id":"royal_e","slug":"royal-e","name":"Royal E","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":1000000,"sellPrice":400000,"icon":"royal_e","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["fukurou_tensa"],"requiresNames":["Fukurou Tensa"],"desc":"A comfortable sedan with an extra-large trunk.","stats":[["Top speed","62"],["Acceleration","70"],["Handling","50"],["Inventory rows","3"],["Row upgrade slots","1"],["Cargo slots","2"]],"x":-1305,"y":850},{"id":"longhorn_titan","slug":"longhorn-titan","name":"Longhorn Titan","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":900000,"sellPrice":360000,"icon":"longhorn_titan","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["longhorn_van"],"requiresNames":["Longhorn Van"],"desc":"A powerful and spacious SUV.","stats":[["Top speed","55"],["Acceleration","45"],["Handling","60"],["Inventory rows","6"],["Row upgrade slots","2"],["Cargo slots","6"]],"x":-609,"y":850},{"id":"car_suspension_2","slug":"racing-rotor","name":"Racing Rotor","category":"custom_node_cars","rarity":4,"tier":2,"years":75,"unlockCost":100000,"buyPrice":61500,"sellPrice":24600,"icon":"car_suspension_2","type":"Car Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_steering_rack_1"],"requiresNames":["Steering Rack"],"desc":"Significantly improves stability and tire traction. The installed modification will not drop upon death.","stats":[["Affects","Handling"]],"x":-2001,"y":1062},{"id":"car_ecu_2","slug":"improved-ecu","name":"Improved ECU","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":160000,"buyPrice":75000,"sellPrice":30000,"icon":"car_ecu_2","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["car_ecu_1"],"requiresNames":["ECU"],"desc":"Significantly boosts engine performance. The installed modification will not drop upon death.","stats":[["Affects","Top speed"]],"x":-1653,"y":1062},{"id":"car_engine_cooling_1","slug":"intercooler","name":"Intercooler","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":120000,"buyPrice":72000,"sellPrice":28800,"icon":"car_engine_cooling_1","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["fukurou_tensa"],"requiresNames":["Fukurou Tensa"],"desc":"Ensures better engine performance under high load. The installed modification will not drop upon death.","stats":[["Affects","Acceleration"]],"x":-1479,"y":1062},{"id":"car_turbocharger_1","slug":"turbo-kit","name":"Turbo Kit","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":110000,"buyPrice":79500,"sellPrice":31800,"icon":"car_turbocharger_1","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["royal_e"],"requiresNames":["Royal E"],"desc":"Boosts engine power. The installed modification will not drop upon death.","stats":[["Affects","Acceleration"]],"x":-1131,"y":1062},{"id":"car_cargo_1","slug":"cargo-rack","name":"Cargo Rack","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":150000,"buyPrice":86500,"sellPrice":34600,"icon":"car_cargo_1","type":"Car Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["longhorn_titan"],"requiresNames":["Longhorn Titan"],"desc":"Increases cargo capacity. The installed modification will not drop upon death.","stats":[["Extra cargo slots","1"]],"x":-783,"y":1062},{"id":"car_inventory_2","slug":"large-trunk-bags","name":"Large Trunk Bags","category":"custom_node_cars","rarity":4,"tier":2,"years":0,"unlockCost":130000,"buyPrice":70500,"sellPrice":28200,"icon":"car_inventory_2","type":"Car Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_inventory_1"],"requiresNames":["Trunk Bags"],"desc":"Significantly increases trunk capacity. The installed modification will not drop upon death.","stats":[["Extra trunk rows","2"]],"x":-435,"y":1062},{"id":"car_steering_rack_2","slug":"reinforced-steering-rack","name":"Reinforced Steering Rack","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":220000,"buyPrice":270000,"sellPrice":108000,"icon":"car_steering_rack_2","type":"Car Upgrade","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["car_steering_rack_1"],"requiresNames":["Steering Rack"],"desc":"Significantly improves handling and control. The installed modification will not drop upon death.","stats":[["Affects","Handling"]],"x":-1827,"y":1274},{"id":"car_ecu_3","slug":"high-performance-ecu","name":"High-performance ECU","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":260000,"buyPrice":330000,"sellPrice":132000,"icon":"car_ecu_3","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["car_ecu_2"],"requiresNames":["Improved ECU"],"desc":"Boosts engine performance to the maximum. The installed modification will not drop upon death.","stats":[["Affects","Top speed"]],"x":-1653,"y":1274},{"id":"car_engine_cooling_2","slug":"improved-intercooler","name":"Improved Intercooler","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":200000,"buyPrice":270000,"sellPrice":108000,"icon":"car_engine_cooling_2","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["car_engine_cooling_1"],"requiresNames":["Intercooler"],"desc":"Significantly improves engine performance under high load. The installed modification will not drop upon death.","stats":[["Affects","Acceleration"]],"x":-1479,"y":1274},{"id":"longhorn_wild","slug":"longhorn-wild","name":"Longhorn Wild","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":500000,"buyPrice":4500000,"sellPrice":1800000,"icon":"longhorn_wild","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["royal_e"],"requiresNames":["Royal E"],"desc":"A powerful car with fast acceleration.","stats":[["Top speed","75"],["Acceleration","90"],["Handling","20"],["Inventory rows","3"],["Row upgrade slots","1"],["Cargo slots","1"]],"x":-1305,"y":1274},{"id":"car_turbocharger_2","slug":"improved-turbo-kit","name":"Improved Turbo Kit","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":210000,"buyPrice":238000,"sellPrice":95200,"icon":"car_turbocharger_2","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["car_turbocharger_1"],"requiresNames":["Turbo Kit"],"desc":"Significantly boosts engine power. The installed modification will not drop upon death.","stats":[["Affects","Acceleration"]],"x":-1131,"y":1274},{"id":"royal_j","slug":"royal-j","name":"Royal J","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":500000,"buyPrice":4000000,"sellPrice":1600000,"icon":"royal_j","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["longhorn_titan"],"requiresNames":["Longhorn Titan"],"desc":"A versatile crossover for comfortable travel in and outside the city.","stats":[["Top speed","65"],["Acceleration","85"],["Handling","60"],["Inventory rows","6"],["Row upgrade slots","3"],["Cargo slots","4"]],"x":-957,"y":1274},{"id":"car_cargo_2","slug":"reinforced-cargo-rack","name":"Reinforced Cargo Rack","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":250000,"buyPrice":350000,"sellPrice":140000,"icon":"car_cargo_2","type":"Car Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_cargo_1"],"requiresNames":["Cargo Rack"],"desc":"Significantly increases cargo capacity. The installed modification will not drop upon death.","stats":[["Extra cargo slots","2"]],"x":-783,"y":1274},{"id":"car_police_radio_1","slug":"police-radio-car-police-radio-1","name":"Police Radio","category":"custom_node_cars","rarity":5,"tier":3,"years":275,"unlockCost":200000,"buyPrice":300000,"sellPrice":120000,"icon":"car_police_radio_1","type":"Car Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["longhorn_titan"],"requiresNames":["Longhorn Titan"],"desc":"Helps track nearby patrol cars and the Looty Bay encounter feed. The installed modification will not drop upon death.","stats":[],"x":-609,"y":1274},{"id":"car_inventory_3","slug":"spacious-trunk-bags","name":"Spacious Trunk Bags","category":"custom_node_cars","rarity":5,"tier":3,"years":0,"unlockCost":220000,"buyPrice":270000,"sellPrice":108000,"icon":"car_inventory_3","type":"Car Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_inventory_2"],"requiresNames":["Large Trunk Bags"],"desc":"Increases trunk capacity to the maximum. The installed modification will not drop upon death.","stats":[["Extra trunk rows","3"]],"x":-435,"y":1274},{"id":"romanov_r8","slug":"romanov-r8","name":"Romanov R8","category":"custom_node_cars","rarity":6,"tier":3,"years":0,"unlockCost":2000000,"buyPrice":10000000,"sellPrice":4000000,"icon":"romanov_r8","type":"Helicopter","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A versatile helicopter for private and business flights. Requires a helipad.","stats":[["Top speed","75"],["Handling","30"],["Top speed (config)","35"],["Climb speed","35"],["Descent speed","15"],["Mass","780"]],"x":-2175,"y":1487},{"id":"buletti_soltempra","slug":"buletti-soltempra","name":"Buletti Soltempra","category":"custom_node_cars","rarity":6,"tier":3,"years":0,"unlockCost":2000000,"buyPrice":10000000,"sellPrice":4000000,"icon":"buletti_soltempra","type":"Car","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["longhorn_wild"],"requiresNames":["Longhorn Wild"],"desc":"Maximum speed. Maximum prestige.","stats":[["Top speed","90"],["Acceleration","95"],["Handling","40"],["Inventory rows","2"],["Row upgrade slots","1"],["Cargo slots","0"]],"x":-1305,"y":1487},{"id":"wall_2","slug":"mesh-fence","name":"Mesh Fence","category":"custom_node_houses","rarity":2,"tier":1,"years":0,"unlockCost":25000,"buyPrice":15000,"sellPrice":6000,"icon":"wall_2","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A cheap fence made of construction mesh.","stats":[],"x":-1305,"y":-425},{"id":"home_1","slug":"trailer","name":"Trailer","category":"custom_node_houses","rarity":2,"tier":1,"years":0,"unlockCost":0,"buyPrice":10000,"sellPrice":4000,"icon":"home_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A basic trailer for temporary accommodation.","stats":[["Dirty cash limit","5,000,000"],["Laundering speedup slots","1"]],"x":-1131,"y":-425},{"id":"car_lift_1","slug":"car-lift","name":"Car Lift","category":"custom_node_houses","rarity":2,"tier":1,"years":0,"unlockCost":5000,"buyPrice":10000,"sellPrice":4000,"icon":"car_lift_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"An external car lift. Makes it easy to upgrade the underbody of a vehicle.","stats":[],"x":-870,"y":-425},{"id":"barbed_wire_1","slug":"barbed-wire","name":"Barbed Wire","category":"custom_node_houses","rarity":2,"tier":1,"years":0,"unlockCost":60000,"buyPrice":40000,"sellPrice":16000,"icon":"barbed_wire_1","type":"Security & Raids","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"Fits in the fence's Security System slot. Deals damage and slows anyone who tries to climb over the fence or gate.","stats":[["Damage","10 every 0.2 s"],["Movement","Slowed to 10%, no sprint or jump"]],"x":-609,"y":-425},{"id":"defense_module_1","slug":"electronic-fuse-1","name":"Electronic Fuse","category":"custom_node_houses","rarity":2,"tier":1,"years":0,"unlockCost":10000,"buyPrice":20000,"sellPrice":8000,"icon":"defense_module_1","type":"Security & Raids","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"Increases the structure's defense level when installed in a Security System slot.","stats":[["Defense points","1"]],"x":-435,"y":-425},{"id":"car_garage_1","slug":"car-garage","name":"Car Garage","category":"custom_node_houses","rarity":2,"tier":1,"years":0,"unlockCost":10000,"buyPrice":25000,"sellPrice":10000,"icon":"car_garage_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_lift_1"],"requiresNames":["Car Lift"],"desc":"A small garage with a parking place. Additional storage items can be placed here.","stats":[],"x":-957,"y":-637},{"id":"workshop_building_1","slug":"workshop","name":"Workshop","category":"custom_node_houses","rarity":4,"tier":1,"years":0,"unlockCost":125000,"buyPrice":75000,"sellPrice":30000,"icon":"workshop_building_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_lift_1"],"requiresNames":["Car Lift"],"desc":"An outbuilding for accommodating a large number of additional workbenches.","stats":[],"x":-783,"y":-637},{"id":"location_alarm_1","slug":"alarm-system-location-alarm-1","name":"Alarm System","category":"custom_node_houses","rarity":2,"tier":1,"years":105,"unlockCost":15000,"buyPrice":30000,"sellPrice":12000,"icon":"location_alarm_1","type":"Security & Raids","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["defense_module_1"],"requiresNames":["Electronic Fuse"],"desc":"Can be placed in the structure's Security System slot and notifies all players in the location when breaching begins.","stats":[],"x":-87,"y":-637},{"id":"storage_building_1","slug":"warehouse","name":"Warehouse","category":"custom_node_houses","rarity":4,"tier":1,"years":0,"unlockCost":130000,"buyPrice":100000,"sellPrice":40000,"icon":"storage_building_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["workshop_building_1"],"requiresNames":["Workshop"],"desc":"An outbuilding for accommodating a large number of additional storage items.","stats":[],"x":-783,"y":-850},{"id":"personal_alarm_1","slug":"alarm-system-personal-alarm-1","name":"Alarm System","category":"custom_node_houses","rarity":4,"tier":2,"years":0,"unlockCost":25000,"buyPrice":60000,"sellPrice":24000,"icon":"personal_alarm_1","type":"Security & Raids","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["defense_module_1"],"requiresNames":["Electronic Fuse"],"desc":"Can be placed in the structure's Security System slot and notifies the owner when breaching begins.","stats":[],"x":-261,"y":-637},{"id":"wall_3","slug":"metal-fence","name":"Metal Fence","category":"custom_node_houses","rarity":4,"tier":2,"years":0,"unlockCost":100000,"buyPrice":50000,"sellPrice":20000,"icon":"wall_3","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["wall_2"],"requiresNames":["Mesh Fence"],"desc":"A regular fence made of metal sheets.","stats":[],"x":-1305,"y":-850},{"id":"home_2","slug":"small-house","name":"Small House","category":"custom_node_houses","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":600000,"sellPrice":240000,"icon":"home_2","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["home_1"],"requiresNames":["Trailer"],"desc":"A regular modest house with basic protection.","stats":[["Dirty cash limit","50,000,000"],["Laundering speedup slots","3"]],"x":-1131,"y":-850},{"id":"car_garage_2","slug":"large-car-garage","name":"Large Car Garage","category":"custom_node_houses","rarity":4,"tier":2,"years":0,"unlockCost":40000,"buyPrice":70000,"sellPrice":28000,"icon":"car_garage_2","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_garage_1"],"requiresNames":["Car Garage"],"desc":"A large garage with two parking spaces. Additional storage items can be placed here.","stats":[],"x":-957,"y":-850},{"id":"barbed_wire_electric_1","slug":"electrified-barbed-wire","name":"Electrified Barbed Wire","category":"custom_node_houses","rarity":4,"tier":2,"years":0,"unlockCost":180000,"buyPrice":80000,"sellPrice":32000,"icon":"barbed_wire_electric_1","type":"Security & Raids","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["barbed_wire_1"],"requiresNames":["Barbed Wire"],"desc":"Fits in the fence's Security System slot. Deals increased damage and slows anyone who tries to climb over the fence or gate.","stats":[["Damage","15 every 0.2 s"],["Movement","Slowed to 10%, no sprint or jump"]],"x":-609,"y":-850},{"id":"defense_module_2","slug":"electronic-fuse-2","name":"Electronic Fuse","category":"custom_node_houses","rarity":4,"tier":2,"years":0,"unlockCost":150000,"buyPrice":100000,"sellPrice":40000,"icon":"defense_module_2","type":"Security & Raids","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["defense_module_1"],"requiresNames":["Electronic Fuse"],"desc":"Increases the structure's defense level when installed in a Security System slot. Can be bartered.","stats":[["Defense points","3"]],"x":-435,"y":-850},{"id":"clan_alarm_1","slug":"alarm-system-clan-alarm-1","name":"Alarm System","category":"custom_node_houses","rarity":5,"tier":2,"years":0,"unlockCost":50000,"buyPrice":200000,"sellPrice":80000,"icon":"clan_alarm_1","type":"Security & Raids","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["personal_alarm_1"],"requiresNames":["Alarm System"],"desc":"Can be placed in the structure's Security System slot and notifies the owner and their entire clan when breaching begins.","stats":[],"x":-261,"y":-850},{"id":"helicopter_garage_1","slug":"helipad","name":"Helipad","category":"custom_node_houses","rarity":5,"tier":2,"years":0,"unlockCost":200000,"buyPrice":500000,"sellPrice":200000,"icon":"helicopter_garage_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["car_garage_2"],"requiresNames":["Large Car Garage"],"desc":"A helicopter landing platform.","stats":[],"x":-957,"y":-1274},{"id":"wall_4","slug":"concrete-fence","name":"Concrete Fence","category":"custom_node_houses","rarity":5,"tier":3,"years":0,"unlockCost":200000,"buyPrice":500000,"sellPrice":200000,"icon":"wall_4","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["wall_3"],"requiresNames":["Metal Fence"],"desc":"A sturdy fence made of concrete and stone.","stats":[],"x":-1305,"y":-1274},{"id":"defense_module_3","slug":"electronic-fuse-3","name":"Electronic Fuse","category":"custom_node_houses","rarity":5,"tier":3,"years":0,"unlockCost":500000,"buyPrice":250000,"sellPrice":100000,"icon":"defense_module_3","type":"Security & Raids","size":"1 \u00d7 2","stack":null,"isNew":false,"requires":["defense_module_2"],"requiresNames":["Electronic Fuse"],"desc":"Increases the structure's defense level when installed in a Security System slot.","stats":[["Defense points","5"]],"x":-435,"y":-1274},{"id":"dp9_m1","slug":"dp-9-mk1","name":"DP-9 Mk1","category":"custom_node_ammo","rarity":2,"tier":null,"years":0,"unlockCost":0,"buyPrice":300,"sellPrice":120,"icon":"dp9_m1","type":"Pistol","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A versatile semi-automatic pistol.","stats":[["Damage","18"],["Headshot","\u00d71.5 = 27"],["Rate of fire","333 rounds/min"],["Magazine","14 rounds"],["Full damage range","20 m"],["Reload","2.2 s \u00b7 fast 1.9 s"]],"x":435,"y":425},{"id":"harris500_m1","slug":"harris-500-mk1","name":"Harris 500 Mk1","category":"custom_node_ammo","rarity":2,"tier":null,"years":0,"unlockCost":15000,"buyPrice":3500,"sellPrice":1400,"icon":"harris500_m1","type":"Shotgun","size":"4 \u00d7 1","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A reliable, classic shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","120 rounds/min"],["Magazine","5 rounds"],["Full damage range","7 m"],["Reload","0.35 s"]],"x":957,"y":425},{"id":"mc10_m1","slug":"mc-10-mk1","name":"MC-10 Mk1","category":"custom_node_ammo","rarity":2,"tier":null,"years":0,"unlockCost":15000,"buyPrice":3500,"sellPrice":1400,"icon":"mc10_m1","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A close-range submachine gun.","stats":[["Damage","12"],["Headshot","\u00d71.5 = 18"],["Rate of fire","667 rounds/min"],["Magazine","20 rounds"],["Full damage range","25 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":1479,"y":425},{"id":"kl545_m1","slug":"kl-545-mk1","name":"KL-545 Mk1","category":"custom_node_ammo","rarity":2,"tier":1,"years":0,"unlockCost":25000,"buyPrice":6000,"sellPrice":2400,"icon":"kl545_m1","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A reliable assault rifle.","stats":[["Damage","15"],["Headshot","\u00d71.5 = 23"],["Rate of fire","600 rounds/min"],["Magazine","30 rounds"],["Full damage range","45 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":2175,"y":425},{"id":"dp9_m2","slug":"dp-9-mk2","name":"DP-9 Mk2","category":"custom_node_ammo","rarity":2,"tier":1,"years":0,"unlockCost":25000,"buyPrice":300,"sellPrice":120,"icon":"dp9_m2","type":"Pistol","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["dp9_m1"],"requiresNames":["DP-9 Mk1"],"desc":"A versatile semi-automatic pistol.","stats":[["Damage","18"],["Headshot","\u00d71.5 = 27"],["Rate of fire","333 rounds/min"],["Magazine","14 rounds"],["Full damage range","20 m"],["Reload","2.2 s \u00b7 fast 1.9 s"]],"x":261,"y":637},{"id":"harris500_m2","slug":"harris-500-mk2","name":"Harris 500 Mk2","category":"custom_node_ammo","rarity":2,"tier":1,"years":0,"unlockCost":30000,"buyPrice":3500,"sellPrice":1400,"icon":"harris500_m2","type":"Shotgun","size":"4 \u00d7 1","stack":null,"isNew":false,"requires":["harris500_m1"],"requiresNames":["Harris 500 Mk1"],"desc":"A reliable, classic shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","120 rounds/min"],["Magazine","5 rounds"],["Full damage range","7 m"],["Reload","0.35 s"]],"x":1131,"y":637},{"id":"cb45_m1","slug":"cb45-mk1","name":"CB45 Mk1","category":"custom_node_ammo","rarity":2,"tier":1,"years":15,"unlockCost":15000,"buyPrice":3780,"sellPrice":1512,"icon":"cb45_m1","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["mc10_m1"],"requiresNames":["MC-10 Mk1"],"desc":"A versatile and reliable submachine gun.","stats":[["Damage","14"],["Headshot","\u00d71.5 = 21"],["Rate of fire","545 rounds/min"],["Magazine","25 rounds"],["Full damage range","34 m"],["Reload","2.4 s \u00b7 fast 2 s"]],"x":1305,"y":637},{"id":"mc10_m2","slug":"mc-10-mk2","name":"MC-10 Mk2","category":"custom_node_ammo","rarity":2,"tier":1,"years":0,"unlockCost":30000,"buyPrice":3500,"sellPrice":1400,"icon":"mc10_m2","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["mc10_m1"],"requiresNames":["MC-10 Mk1"],"desc":"A close-range submachine gun.","stats":[["Damage","12"],["Headshot","\u00d71.5 = 18"],["Rate of fire","667 rounds/min"],["Magazine","20 rounds"],["Full damage range","25 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":1479,"y":637},{"id":"kl545_m2","slug":"kl-545-mk2","name":"KL-545 Mk2","category":"custom_node_ammo","rarity":2,"tier":1,"years":0,"unlockCost":50000,"buyPrice":6000,"sellPrice":2400,"icon":"kl545_m2","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["kl545_m1"],"requiresNames":["KL-545 Mk1"],"desc":"A reliable assault rifle.","stats":[["Damage","15"],["Headshot","\u00d71.5 = 23"],["Rate of fire","600 rounds/min"],["Magazine","30 rounds"],["Full damage range","45 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":2001,"y":637},{"id":"cb45_m2","slug":"cb45-mk2","name":"CB45 Mk2","category":"custom_node_ammo","rarity":2,"tier":1,"years":25,"unlockCost":30000,"buyPrice":3780,"sellPrice":1512,"icon":"cb45_m2","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["cb45_m1"],"requiresNames":["CB45 Mk1"],"desc":"A versatile and reliable submachine gun.","stats":[["Damage","14"],["Headshot","\u00d71.5 = 21"],["Rate of fire","545 rounds/min"],["Magazine","25 rounds"],["Full damage range","34 m"],["Reload","2.4 s \u00b7 fast 2 s"]],"x":1305,"y":850},{"id":"lbr44_m1","slug":"lbr-44-mk1","name":"LBR-44 Mk1","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":100000,"buyPrice":20000,"sellPrice":8000,"icon":"lbr44_m1","type":"Pistol","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["dp9_m1"],"requiresNames":["DP-9 Mk1"],"desc":"A powerful six-shot revolver.","stats":[["Damage","34"],["Headshot","\u00d71.5 = 51"],["Rate of fire","200 rounds/min"],["Magazine","6 rounds"],["Full damage range","35 m"],["Reload","2.5 s \u00b7 fast 2.2 s"]],"x":435,"y":637},{"id":"ordr12_m1","slug":"ordr-12-mk1","name":"ORDR-12 Mk1","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":160000,"buyPrice":28000,"sellPrice":11200,"icon":"ordr12_m1","type":"Shotgun","size":"4 \u00d7 1","stack":null,"isNew":false,"requires":["harris500_m1"],"requiresNames":["Harris 500 Mk1"],"desc":"A rapid-fire shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","171 rounds/min"],["Magazine","6 rounds"],["Full damage range","7 m"],["Reload","0.35 s"]],"x":957,"y":637},{"id":"jp7_m1","slug":"jp-7-mk1","name":"JP-7 Mk1","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":160000,"buyPrice":29000,"sellPrice":11600,"icon":"jp7_m1","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["mc10_m1"],"requiresNames":["MC-10 Mk1"],"desc":"A legendary submachine gun.","stats":[["Damage","15"],["Headshot","\u00d71.5 = 23"],["Rate of fire","750 rounds/min"],["Magazine","25 rounds"],["Full damage range","27 m"],["Reload","2.2 s \u00b7 fast 1.9 s"]],"x":1653,"y":637},{"id":"rc556_m1","slug":"rc-5-56-mk1","name":"RC 5.56 Mk1","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":32000,"sellPrice":12800,"icon":"rc556_m1","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["kl545_m1"],"requiresNames":["KL-545 Mk1"],"desc":"A classic assault rifle.","stats":[["Damage","16"],["Headshot","\u00d71.5 = 24"],["Rate of fire","667 rounds/min"],["Magazine","30 rounds"],["Full damage range","55 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":2175,"y":637},{"id":"starh_m1","slug":"star-h-mk1","name":"STAR-H Mk1","category":"custom_node_ammo","rarity":4,"tier":2,"years":180,"unlockCost":100000,"buyPrice":27500,"sellPrice":11000,"icon":"starh_m1","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["kl545_m1"],"requiresNames":["KL-545 Mk1"],"desc":"A powerful assault rifle.","stats":[["Damage","21"],["Headshot","\u00d71.5 = 32"],["Rate of fire","500 rounds/min"],["Magazine","20 rounds"],["Full damage range","50 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":2697,"y":637},{"id":"lbr44_m2","slug":"lbr-44-mk2","name":"LBR-44 Mk2","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":20000,"sellPrice":8000,"icon":"lbr44_m2","type":"Pistol","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["lbr44_m1"],"requiresNames":["LBR-44 Mk1"],"desc":"A powerful six-shot revolver.","stats":[["Damage","34"],["Headshot","\u00d71.5 = 51"],["Rate of fire","200 rounds/min"],["Magazine","6 rounds"],["Full damage range","35 m"],["Reload","2.5 s \u00b7 fast 2 s"]],"x":609,"y":850},{"id":"ordr12_m2","slug":"ordr-12-mk2","name":"ORDR-12 Mk2","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":320000,"buyPrice":28000,"sellPrice":11200,"icon":"ordr12_m2","type":"Shotgun","size":"4 \u00d7 1","stack":null,"isNew":false,"requires":["ordr12_m1"],"requiresNames":["ORDR-12 Mk1"],"desc":"A rapid-fire shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","171 rounds/min"],["Magazine","6 rounds"],["Full damage range","7 m"],["Reload","0.35 s"]],"x":783,"y":850},{"id":"harris500_m3","slug":"harris-500-mk3","name":"Harris 500 Mk3","category":"custom_node_ammo","rarity":2,"tier":2,"years":0,"unlockCost":60000,"buyPrice":3500,"sellPrice":1400,"icon":"harris500_m3","type":"Shotgun","size":"4 \u00d7 1","stack":null,"isNew":false,"requires":["harris500_m2"],"requiresNames":["Harris 500 Mk2"],"desc":"A reliable, classic shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","120 rounds/min"],["Magazine","7 rounds"],["Full damage range","9 m"],["Reload","0.35 s"]],"x":1131,"y":850},{"id":"mc10_m3","slug":"mc-10-mk3","name":"MC-10 Mk3","category":"custom_node_ammo","rarity":2,"tier":2,"years":0,"unlockCost":60000,"buyPrice":3500,"sellPrice":1400,"icon":"mc10_m3","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["mc10_m2"],"requiresNames":["MC-10 Mk2"],"desc":"A close-range submachine gun.","stats":[["Damage","12"],["Headshot","\u00d71.5 = 18"],["Rate of fire","667 rounds/min"],["Magazine","40 rounds"],["Full damage range","29 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":1479,"y":850},{"id":"jp7_m2","slug":"jp-7-mk2","name":"JP-7 Mk2","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":320000,"buyPrice":29000,"sellPrice":11600,"icon":"jp7_m2","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["jp7_m1"],"requiresNames":["JP-7 Mk1"],"desc":"A legendary submachine gun.","stats":[["Damage","15"],["Headshot","\u00d71.5 = 23"],["Rate of fire","750 rounds/min"],["Magazine","25 rounds"],["Full damage range","27 m"],["Reload","2.2 s \u00b7 fast 1.9 s"]],"x":1827,"y":850},{"id":"kl545_m3","slug":"kl-545-mk3","name":"KL-545 Mk3","category":"custom_node_ammo","rarity":2,"tier":2,"years":0,"unlockCost":100000,"buyPrice":6000,"sellPrice":2400,"icon":"kl545_m3","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["kl545_m2"],"requiresNames":["KL-545 Mk2"],"desc":"A reliable assault rifle.","stats":[["Damage","15"],["Headshot","\u00d71.5 = 23"],["Rate of fire","600 rounds/min"],["Magazine","45 rounds"],["Full damage range","50 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":2001,"y":850},{"id":"rc556_m2","slug":"rc-5-56-mk2","name":"RC 5.56 Mk2","category":"custom_node_ammo","rarity":4,"tier":2,"years":0,"unlockCost":400000,"buyPrice":32000,"sellPrice":12800,"icon":"rc556_m2","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["rc556_m1"],"requiresNames":["RC 5.56 Mk1"],"desc":"A classic assault rifle.","stats":[["Damage","16"],["Headshot","\u00d71.5 = 24"],["Rate of fire","667 rounds/min"],["Magazine","30 rounds"],["Full damage range","55 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":2349,"y":850},{"id":"starh_m2","slug":"star-h-mk2","name":"STAR-H Mk2","category":"custom_node_ammo","rarity":4,"tier":2,"years":190,"unlockCost":200000,"buyPrice":27500,"sellPrice":11000,"icon":"starh_m2","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["starh_m1"],"requiresNames":["STAR-H Mk1"],"desc":"A powerful assault rifle.","stats":[["Damage","21"],["Headshot","\u00d71.5 = 32"],["Rate of fire","500 rounds/min"],["Magazine","20 rounds"],["Full damage range","50 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":2697,"y":850},{"id":"cb45_m3","slug":"cb45-mk3","name":"CB45 Mk3","category":"custom_node_ammo","rarity":2,"tier":2,"years":35,"unlockCost":60000,"buyPrice":3780,"sellPrice":1512,"icon":"cb45_m3","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["cb45_m2"],"requiresNames":["CB45 Mk2"],"desc":"A versatile and reliable submachine gun.","stats":[["Damage","14"],["Headshot","\u00d71.5 = 21"],["Rate of fire","545 rounds/min"],["Magazine","40 rounds"],["Full damage range","40 m"],["Reload","2.4 s \u00b7 fast 2 s"]],"x":1305,"y":1062},{"id":"vulture50_m1","slug":"vulture-50-mk1","name":"Vulture 50 Mk1","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":300000,"buyPrice":50000,"sellPrice":20000,"icon":"vulture50_m1","type":"Pistol","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["lbr44_m1"],"requiresNames":["LBR-44 Mk1"],"desc":"An iconic semi-automatic pistol.","stats":[["Damage","36"],["Headshot","\u00d71.5 = 54"],["Rate of fire","240 rounds/min"],["Magazine","7 rounds"],["Full damage range","40 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":435,"y":850},{"id":"tag12k_m1","slug":"tag-12k-mk1","name":"TAG-12K Mk1","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":400000,"buyPrice":110000,"sellPrice":44000,"icon":"tag12k_m1","type":"Shotgun","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["ordr12_m1"],"requiresNames":["ORDR-12 Mk1"],"desc":"A magazine-fed automatic shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","240 rounds/min"],["Magazine","5 rounds"],["Full damage range","8 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":957,"y":850},{"id":"apscalar_m1","slug":"ap-scalar-mk1","name":"AP Scalar Mk1","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":400000,"buyPrice":115000,"sellPrice":46000,"icon":"apscalar_m1","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["jp7_m1"],"requiresNames":["JP-7 Mk1"],"desc":"A modern improved, submachine gun.","stats":[["Damage","14"],["Headshot","\u00d71.5 = 21"],["Rate of fire","1,000 rounds/min"],["Magazine","25 rounds"],["Full damage range","30 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":1653,"y":850},{"id":"srreaper_m1","slug":"sr-reaper-mk1","name":"SR Reaper Mk1","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":400000,"buyPrice":120000,"sellPrice":48000,"icon":"srreaper_m1","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["rc556_m1"],"requiresNames":["RC 5.56 Mk1"],"desc":"An exotic military-grade rifle.","stats":[["Damage","17"],["Headshot","\u00d71.5 = 26"],["Rate of fire","750 rounds/min"],["Magazine","20 rounds"],["Full damage range","65 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":2175,"y":850},{"id":"drm14_m1","slug":"drm-14-mk1","name":"DRM-14 Mk1","category":"custom_node_ammo","rarity":5,"tier":3,"years":950,"unlockCost":200000,"buyPrice":103500,"sellPrice":41400,"icon":"drm14_m1","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["rc556_m1"],"requiresNames":["RC 5.56 Mk1"],"desc":"A long-range rifle.","stats":[["Damage","34"],["Headshot","\u00d71.5 = 51"],["Rate of fire","240 rounds/min"],["Magazine","10 rounds"],["Full damage range","95 m"],["Reload","2.5 s \u00b7 fast 2.2 s"]],"x":2523,"y":850},{"id":"vulture50_m2","slug":"vulture-50-mk2","name":"Vulture 50 Mk2","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":600000,"buyPrice":50000,"sellPrice":20000,"icon":"vulture50_m2","type":"Pistol","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["vulture50_m1"],"requiresNames":["Vulture 50 Mk1"],"desc":"An iconic semi-automatic pistol.","stats":[["Damage","36"],["Headshot","\u00d71.5 = 54"],["Rate of fire","240 rounds/min"],["Magazine","7 rounds"],["Full damage range","40 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":435,"y":1062},{"id":"ordr12_m3","slug":"ordr-12-mk3","name":"ORDR-12 Mk3","category":"custom_node_ammo","rarity":4,"tier":3,"years":0,"unlockCost":640000,"buyPrice":28000,"sellPrice":11200,"icon":"ordr12_m3","type":"Shotgun","size":"4 \u00d7 1","stack":null,"isNew":false,"requires":["ordr12_m2"],"requiresNames":["ORDR-12 Mk2"],"desc":"A rapid-fire shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","171 rounds/min"],["Magazine","8 rounds"],["Full damage range","9 m"],["Reload","0.35 s"]],"x":783,"y":1062},{"id":"tag12k_m2","slug":"tag-12k-mk2","name":"TAG-12K Mk2","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":800000,"buyPrice":110000,"sellPrice":44000,"icon":"tag12k_m2","type":"Shotgun","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["tag12k_m1"],"requiresNames":["TAG-12K Mk1"],"desc":"A magazine-fed automatic shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","240 rounds/min"],["Magazine","5 rounds"],["Full damage range","8 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":957,"y":1062},{"id":"apscalar_m2","slug":"ap-scalar-mk2","name":"AP Scalar Mk2","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":800000,"buyPrice":115000,"sellPrice":46000,"icon":"apscalar_m2","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["apscalar_m1"],"requiresNames":["AP Scalar Mk1"],"desc":"A modern improved, submachine gun.","stats":[["Damage","14"],["Headshot","\u00d71.5 = 21"],["Rate of fire","1,000 rounds/min"],["Magazine","25 rounds"],["Full damage range","30 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":1653,"y":1062},{"id":"jp7_m3","slug":"jp-7-mk3","name":"JP-7 Mk3","category":"custom_node_ammo","rarity":4,"tier":3,"years":0,"unlockCost":640000,"buyPrice":29000,"sellPrice":11600,"icon":"jp7_m3","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["jp7_m2"],"requiresNames":["JP-7 Mk2"],"desc":"A legendary submachine gun.","stats":[["Damage","15"],["Headshot","\u00d71.5 = 23"],["Rate of fire","750 rounds/min"],["Magazine","40 rounds"],["Full damage range","31 m"],["Reload","2.2 s \u00b7 fast 1.9 s"]],"x":1827,"y":1062},{"id":"srreaper_m2","slug":"sr-reaper-mk2","name":"SR Reaper Mk2","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":800000,"buyPrice":120000,"sellPrice":48000,"icon":"srreaper_m2","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["srreaper_m1"],"requiresNames":["SR Reaper Mk1"],"desc":"An exotic military-grade rifle.","stats":[["Damage","17"],["Headshot","\u00d71.5 = 26"],["Rate of fire","750 rounds/min"],["Magazine","20 rounds"],["Full damage range","65 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":2175,"y":1062},{"id":"rc556_m3","slug":"rc-5-56-mk3","name":"RC 5.56 Mk3","category":"custom_node_ammo","rarity":4,"tier":3,"years":0,"unlockCost":800000,"buyPrice":32000,"sellPrice":12800,"icon":"rc556_m3","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["rc556_m2"],"requiresNames":["RC 5.56 Mk2"],"desc":"A classic assault rifle.","stats":[["Damage","16"],["Headshot","\u00d71.5 = 24"],["Rate of fire","667 rounds/min"],["Magazine","50 rounds"],["Full damage range","60 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":2349,"y":1062},{"id":"drm14_m2","slug":"drm-14-mk2","name":"DRM-14 Mk2","category":"custom_node_ammo","rarity":5,"tier":3,"years":975,"unlockCost":400000,"buyPrice":103500,"sellPrice":41400,"icon":"drm14_m2","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["drm14_m1"],"requiresNames":["DRM-14 Mk1"],"desc":"A long-range rifle.","stats":[["Damage","34"],["Headshot","\u00d71.5 = 51"],["Rate of fire","240 rounds/min"],["Magazine","10 rounds"],["Full damage range","95 m"],["Reload","2.5 s \u00b7 fast 2.2 s"]],"x":2523,"y":1062},{"id":"starh_m3","slug":"star-h-mk3","name":"STAR-H Mk3","category":"custom_node_ammo","rarity":4,"tier":3,"years":200,"unlockCost":400000,"buyPrice":27500,"sellPrice":11000,"icon":"starh_m3","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["starh_m2"],"requiresNames":["STAR-H Mk2"],"desc":"A powerful assault rifle.","stats":[["Damage","21"],["Headshot","\u00d71.5 = 32"],["Rate of fire","500 rounds/min"],["Magazine","40 rounds"],["Full damage range","55 m"],["Reload","2.4 s \u00b7 fast 2.1 s"]],"x":2697,"y":1062},{"id":"tag12k_m3","slug":"tag-12k-mk3","name":"TAG-12K Mk3","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":1600000,"buyPrice":110000,"sellPrice":44000,"icon":"tag12k_m3","type":"Shotgun","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["tag12k_m2"],"requiresNames":["TAG-12K Mk2"],"desc":"A magazine-fed automatic shotgun.","stats":[["Damage","9"],["Headshot","\u00d71.5 = 14"],["Rate of fire","240 rounds/min"],["Magazine","8 rounds"],["Full damage range","10 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":957,"y":1274},{"id":"apscalar_m3","slug":"ap-scalar-mk3","name":"AP Scalar Mk3","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":1600000,"buyPrice":115000,"sellPrice":46000,"icon":"apscalar_m3","type":"SMG","size":"3 \u00d7 2","stack":null,"isNew":false,"requires":["apscalar_m2"],"requiresNames":["AP Scalar Mk2"],"desc":"A modern improved, submachine gun.","stats":[["Damage","14"],["Headshot","\u00d71.5 = 21"],["Rate of fire","1,000 rounds/min"],["Magazine","45 rounds"],["Full damage range","34 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":1653,"y":1274},{"id":"srreaper_m3","slug":"sr-reaper-mk3","name":"SR Reaper Mk3","category":"custom_node_ammo","rarity":5,"tier":3,"years":0,"unlockCost":1600000,"buyPrice":120000,"sellPrice":48000,"icon":"srreaper_m3","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["srreaper_m2"],"requiresNames":["SR Reaper Mk2"],"desc":"An exotic military-grade rifle.","stats":[["Damage","17"],["Headshot","\u00d71.5 = 26"],["Rate of fire","750 rounds/min"],["Magazine","40 rounds"],["Full damage range","70 m"],["Reload","2.3 s \u00b7 fast 2 s"]],"x":2175,"y":1274},{"id":"drm14_m3","slug":"drm-14-mk3","name":"DRM-14 Mk3","category":"custom_node_ammo","rarity":5,"tier":3,"years":1000,"unlockCost":800000,"buyPrice":103500,"sellPrice":41400,"icon":"drm14_m3","type":"Assault Rifle","size":"4 \u00d7 2","stack":null,"isNew":false,"requires":["drm14_m2"],"requiresNames":["DRM-14 Mk2"],"desc":"A long-range rifle.","stats":[["Damage","34"],["Headshot","\u00d71.5 = 51"],["Rate of fire","240 rounds/min"],["Magazine","20 rounds"],["Full damage range","100"],["Reload","2.5 s \u00b7 fast 2.2 s"]],"x":2523,"y":1274},{"id":"first_aid_cabinet_1","slug":"first-aid-cabinet","name":"First Aid Cabinet","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":5000,"buyPrice":15000,"sellPrice":6000,"icon":"first_aid_cabinet_1","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A wall-mounted first aid cabinet that allows you to heal and respawn next to it.","stats":[],"x":348,"y":-425},{"id":"money_workbench_speedup_1","slug":"banknote-counter-1","name":"Banknote Counter","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":10000,"buyPrice":30000,"sellPrice":12000,"icon":"money_workbench_speedup_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A banknote counting machine. Can be placed on the Laundering Desk.","stats":[],"x":522,"y":-425},{"id":"cargo_exchange_workbench_1","slug":"contraband-workbench","name":"Contraband Workbench","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":20000,"buyPrice":20000,"sellPrice":8000,"icon":"cargo_exchange_workbench_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"Allows you to repack contraband cargo from Looty Bay, Lenny\u2019s Motel, or the Distribution Center into more expensive cargo for sale.","stats":[["Base slots","1"],["Speedup slots","2"],["Extra space slots","1"]],"x":696,"y":-425},{"id":"cargo_workbench_1","slug":"cargo-workbench","name":"Cargo Workbench","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":5000,"buyPrice":15000,"sellPrice":6000,"icon":"cargo_workbench_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A workbench with tools for opening cargo.","stats":[["Slots","2"]],"x":1044,"y":-425},{"id":"storage_4","slug":"small-nightstand","name":"Small Nightstand","category":"custom_node_furniture","rarity":1,"tier":1,"years":0,"unlockCost":15000,"buyPrice":4000,"sellPrice":1600,"icon":"storage_4","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A small cabinet for storing items.","stats":[["Capacity","6 \u00d7 9 cells"],["Hacking without a key","Yes"],["Hacking time","1 s"]],"x":1392,"y":-425},{"id":"shelving_1","slug":"small-rack","name":"Small Rack","category":"custom_node_furniture","rarity":1,"tier":1,"years":0,"unlockCost":12000,"buyPrice":3500,"sellPrice":1400,"icon":"shelving_1","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A small shelving unit for cargo storage.","stats":[["Slots","6"],["Protected","No"],["Hacking time","1 s"]],"x":1566,"y":-425},{"id":"collection_table","slug":"collection-table","name":"Collection Table","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":5000,"buyPrice":15000,"sellPrice":6000,"icon":"collection_table","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"When you pack a collection, you receive cargo that can be sold to the Smuggler.","stats":[],"x":1914,"y":-425},{"id":"cargo_exchange_workbench_speedup_upgrade_1","slug":"label-printer-1","name":"Label Printer","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":15000,"buyPrice":30000,"sellPrice":12000,"icon":"cargo_exchange_workbench_speedup_upgrade_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_exchange_workbench_1"],"requiresNames":["Contraband Workbench"],"desc":"Can be placed on a Contraband Workbench.","stats":[["Speedup","+15%"]],"x":870,"y":-637},{"id":"cargo_workbench_toolbox_1","slug":"locksmith-tools","name":"Locksmith Tools","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":20000,"buyPrice":15000,"sellPrice":6000,"icon":"cargo_workbench_toolbox_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_workbench_1"],"requiresNames":["Cargo Workbench"],"desc":"A set that includes everything you need to open cargo. Will speed up your work a little. This set can be used to improve a Cargo Workbench.","stats":[["Speedup","+20%"]],"x":1044,"y":-637},{"id":"storage_1","slug":"small-safe","name":"Small Safe","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":50000,"buyPrice":32000,"sellPrice":12800,"icon":"storage_1","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["storage_4"],"requiresNames":["Small Nightstand"],"desc":"A small safe for storing items. A Master Key is required to unlock it.","stats":[["Capacity","6 \u00d7 9 cells"],["Hacking without a key","No"],["Hacking time","1 s"]],"x":1218,"y":-637},{"id":"shelving_4","slug":"small-security-cabinet","name":"Small Security Cabinet","category":"custom_node_furniture","rarity":2,"tier":1,"years":30,"unlockCost":40000,"buyPrice":30300,"sellPrice":12120,"icon":"shelving_4","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["shelving_1"],"requiresNames":["Small Rack"],"desc":"A small rack for storing cargo. A Master Key is required to unlock it.","stats":[["Slots","6"],["Protected","Yes"],["Hacking time","1 s"]],"x":1740,"y":-637},{"id":"collection_upgrade_1","slug":"additional-collection","name":"Additional Collection","category":"custom_node_furniture","rarity":2,"tier":1,"years":0,"unlockCost":25000,"buyPrice":34000,"sellPrice":13600,"icon":"collection_upgrade_1","type":"Workbench Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["collection_table"],"requiresNames":["Collection Table"],"desc":"A document with a list of additional items for the Collection Table.","stats":[],"x":1914,"y":-637},{"id":"money_workbench_speedup_2","slug":"banknote-counter-2","name":"Banknote Counter","category":"custom_node_furniture","rarity":4,"tier":2,"years":0,"unlockCost":50000,"buyPrice":65000,"sellPrice":26000,"icon":"money_workbench_speedup_2","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["money_workbench_speedup_1"],"requiresNames":["Banknote Counter"],"desc":"A banknote counting machine. Can be placed on the Laundering Desk.","stats":[],"x":522,"y":-850},{"id":"cargo_exchange_workbench_additional_slot_upgrade","slug":"tool-box-cargo_exchange_workbench_additional_slot_upgrade","name":"Tool Box","category":"custom_node_furniture","rarity":4,"tier":2,"years":0,"unlockCost":150000,"buyPrice":200000,"sellPrice":80000,"icon":"cargo_exchange_workbench_additional_slot_upgrade","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_exchange_workbench_1"],"requiresNames":["Contraband Workbench"],"desc":"A box of tools to expand Contraband Workbench slots.","stats":[["Extra cargo slots","1"]],"x":696,"y":-850},{"id":"cargo_workbench_circular_saw_1","slug":"cargo-saw","name":"Cargo Saw","category":"custom_node_furniture","rarity":4,"tier":2,"years":0,"unlockCost":45000,"buyPrice":41000,"sellPrice":16400,"icon":"cargo_workbench_circular_saw_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_workbench_toolbox_1"],"requiresNames":["Locksmith Tools"],"desc":"A circular saw for faster cargo opening. This tool can be used to upgrade a Cargo Workbench.","stats":[["Speedup","+20%"]],"x":1044,"y":-850},{"id":"storage_2","slug":"medium-safe","name":"Medium Safe","category":"custom_node_furniture","rarity":4,"tier":2,"years":0,"unlockCost":100000,"buyPrice":68000,"sellPrice":27200,"icon":"storage_2","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["storage_1"],"requiresNames":["Small Safe"],"desc":"A medium safe for storing items. A Master Key is required to unlock it.","stats":[["Capacity","6 \u00d7 18 cells"],["Hacking without a key","No"],["Hacking time","1 s"]],"x":1218,"y":-850},{"id":"storage_5","slug":"medium-nightstand","name":"Medium Nightstand","category":"custom_node_furniture","rarity":2,"tier":2,"years":0,"unlockCost":30000,"buyPrice":29200,"sellPrice":11680,"icon":"storage_5","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["storage_4"],"requiresNames":["Small Nightstand"],"desc":"A medium cabinet for storing items.","stats":[["Capacity","6 \u00d7 18 cells"],["Hacking without a key","Yes"],["Hacking time","1 s"]],"x":1392,"y":-850},{"id":"shelving_2","slug":"medium-rack","name":"Medium Rack","category":"custom_node_furniture","rarity":2,"tier":2,"years":0,"unlockCost":25000,"buyPrice":26500,"sellPrice":10600,"icon":"shelving_2","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["shelving_1"],"requiresNames":["Small Rack"],"desc":"A medium shelving unit for cargo storage.","stats":[["Slots","9"],["Protected","No"],["Hacking time","1 s"]],"x":1566,"y":-850},{"id":"shelving_5","slug":"medium-security-cabinet","name":"Medium Security Cabinet","category":"custom_node_furniture","rarity":4,"tier":2,"years":140,"unlockCost":90000,"buyPrice":70000,"sellPrice":28000,"icon":"shelving_5","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["shelving_4"],"requiresNames":["Small Security Cabinet"],"desc":"A medium rack for storing cargo. A Master Key is required to unlock it.","stats":[["Slots","9"],["Protected","Yes"],["Hacking time","1 s"]],"x":1740,"y":-850},{"id":"collection_upgrade_2","slug":"special-collection","name":"Special Collection","category":"custom_node_furniture","rarity":4,"tier":2,"years":0,"unlockCost":50000,"buyPrice":100000,"sellPrice":40000,"icon":"collection_upgrade_2","type":"Workbench Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["collection_upgrade_1"],"requiresNames":["Additional Collection"],"desc":"A document with a list of special items for the Collection Table.","stats":[],"x":1914,"y":-850},{"id":"money_workbench_speedup_3","slug":"banknote-counter-3","name":"Banknote Counter","category":"custom_node_furniture","rarity":5,"tier":3,"years":0,"unlockCost":150000,"buyPrice":150000,"sellPrice":60000,"icon":"money_workbench_speedup_3","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["money_workbench_speedup_2"],"requiresNames":["Banknote Counter"],"desc":"A banknote counting machine. Can be placed on the Laundering Desk.","stats":[],"x":522,"y":-1274},{"id":"cargo_exchange_workbench_additional_double_slot_upgrade","slug":"tool-box-cargo_exchange_workbench_additional_double_slot_upgrade","name":"Tool Box","category":"custom_node_furniture","rarity":5,"tier":3,"years":0,"unlockCost":300000,"buyPrice":400000,"sellPrice":160000,"icon":"cargo_exchange_workbench_additional_double_slot_upgrade","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_exchange_workbench_additional_slot_upgrade"],"requiresNames":["Tool Box"],"desc":"A box of tools to expand Contraband Workbench slots.","stats":[["Extra cargo slots","2"]],"x":696,"y":-1274},{"id":"cargo_exchange_workbench_speedup_upgrade_2","slug":"label-printer-2","name":"Label Printer","category":"custom_node_furniture","rarity":5,"tier":3,"years":0,"unlockCost":75000,"buyPrice":150000,"sellPrice":60000,"icon":"cargo_exchange_workbench_speedup_upgrade_2","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_exchange_workbench_speedup_upgrade_1"],"requiresNames":["Label Printer"],"desc":"Can be placed on a Contraband Workbench.","stats":[["Speedup","+25%"]],"x":870,"y":-1274},{"id":"cargo_workbench_slot_1","slug":"bench-vise","name":"Bench Vise","category":"custom_node_furniture","rarity":5,"tier":3,"years":0,"unlockCost":100000,"buyPrice":250000,"sellPrice":100000,"icon":"cargo_workbench_slot_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_workbench_circular_saw_1"],"requiresNames":["Cargo Saw"],"desc":"A stationary mechanical vise to expand Cargo Workbench slots.","stats":[],"x":1044,"y":-1274},{"id":"storage_3","slug":"large-safe","name":"Large Safe","category":"custom_node_furniture","rarity":5,"tier":3,"years":0,"unlockCost":150000,"buyPrice":127000,"sellPrice":50800,"icon":"storage_3","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["storage_2"],"requiresNames":["Medium Safe"],"desc":"A large safe for storing items. A Master Key is required to unlock it.","stats":[["Capacity","6 \u00d7 27 cells"],["Hacking without a key","No"],["Hacking time","1 s"]],"x":1218,"y":-1274},{"id":"storage_6","slug":"large-nightstand","name":"Large Nightstand","category":"custom_node_furniture","rarity":4,"tier":3,"years":0,"unlockCost":50000,"buyPrice":45400,"sellPrice":18160,"icon":"storage_6","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["storage_5"],"requiresNames":["Medium Nightstand"],"desc":"A large cabinet for storing items.","stats":[["Capacity","6 \u00d7 27 cells"],["Hacking without a key","Yes"],["Hacking time","1 s"]],"x":1392,"y":-1274},{"id":"shelving_3","slug":"large-rack","name":"Large Rack","category":"custom_node_furniture","rarity":4,"tier":3,"years":0,"unlockCost":45000,"buyPrice":46500,"sellPrice":18600,"icon":"shelving_3","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["shelving_2"],"requiresNames":["Medium Rack"],"desc":"A large shelving unit for cargo storage.","stats":[["Slots","12"],["Protected","No"],["Hacking time","1 s"]],"x":1566,"y":-1274},{"id":"shelving_6","slug":"large-security-cabinet","name":"Large Security Cabinet","category":"custom_node_furniture","rarity":5,"tier":3,"years":500,"unlockCost":130000,"buyPrice":132000,"sellPrice":52800,"icon":"shelving_6","type":"Furniture","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["shelving_5"],"requiresNames":["Medium Security Cabinet"],"desc":"A large rack for storing cargo. A Master Key is required to unlock it.","stats":[["Slots","12"],["Protected","Yes"],["Hacking time","1 s"]],"x":1740,"y":-1274},{"id":"collection_upgrade_3","slug":"unique-collection","name":"Unique Collection","category":"custom_node_furniture","rarity":5,"tier":3,"years":0,"unlockCost":100000,"buyPrice":250000,"sellPrice":100000,"icon":"collection_upgrade_3","type":"Workbench Upgrade","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["collection_upgrade_2"],"requiresNames":["Special Collection"],"desc":"A folder with a list of unique items for the Collection Table.","stats":[],"x":1914,"y":-1274},{"id":"vest1_m1","slug":"light-body-armor","name":"Light Body Armor","category":"custom_node_gears","rarity":1,"tier":null,"years":0,"unlockCost":5000,"buyPrice":4000,"sellPrice":1600,"icon":"vest1_m1","type":"Armor","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"Standard lightweight body armor.","stats":[["Armor segments","1"],["Block rate","0"],["Segments","1"]],"x":3219,"y":425},{"id":"backpack_2","slug":"sports-bag-2","name":"Sports Bag","category":"custom_node_gears","rarity":2,"tier":null,"years":0,"unlockCost":5000,"buyPrice":5000,"sellPrice":2000,"icon":"backpack_2","type":"Bag","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"It can fit a lot of useful items.","stats":[["Inventory rows","2"]],"x":3393,"y":425},{"id":"belt_1","slug":"versatile-pouch-1","name":"Versatile Pouch","category":"custom_node_gears","rarity":1,"tier":null,"years":0,"unlockCost":5000,"buyPrice":250,"sellPrice":100,"icon":"belt_1","type":"Bag","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"For quick access to items.","stats":[["Pockets","1"]],"x":3567,"y":425},{"id":"armor_plate_1","slug":"steel-plate-1","name":"Steel Plate","category":"custom_node_gears","rarity":2,"tier":null,"years":0,"unlockCost":5000,"buyPrice":1000,"sellPrice":400,"icon":"armor_plate_1","type":"Armor","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["vest1_m1"],"requiresNames":["Light Body Armor"],"desc":"Restores the integrity of body armor.","stats":[["Reuse delay","0 s"],["Draw","0.25 s"],["Use","1.3 s"],["After use","0.3 s"],["Usable on the move","Yes"],["Interrupted by jumping","No"]],"x":3045,"y":637},{"id":"painkiller_1","slug":"painkillers-1","name":"Painkillers","category":"custom_node_gears","rarity":2,"tier":null,"years":0,"unlockCost":10000,"buyPrice":500,"sellPrice":200,"icon":"painkiller_1","type":"Medicine","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["belt_1"],"requiresNames":["Versatile Pouch"],"desc":"A strong medication with an immediate effect.","stats":[["Reuse delay","3 s"],["Draw","0.25 s"],["Use","1.8 s"],["After use","0.6 s"],["Usable on the move","Yes"],["Interrupted by jumping","No"]],"x":3915,"y":637},{"id":"vest2_m1","slug":"medium-body-armor","name":"Medium Body Armor","category":"custom_node_gears","rarity":2,"tier":1,"years":0,"unlockCost":15000,"buyPrice":15000,"sellPrice":6000,"icon":"vest2_m1","type":"Armor","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["vest1_m1"],"requiresNames":["Light Body Armor"],"desc":"Standard medium body armor.","stats":[["Armor segments","2"],["Block rate","0"],["Segments","2"]],"x":3219,"y":637},{"id":"belt_2","slug":"versatile-pouch-2","name":"Versatile Pouch","category":"custom_node_gears","rarity":2,"tier":1,"years":0,"unlockCost":10000,"buyPrice":1200,"sellPrice":480,"icon":"belt_2","type":"Bag","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":["belt_1"],"requiresNames":["Versatile Pouch"],"desc":"For quick access to items.","stats":[["Pockets","2"]],"x":3567,"y":637},{"id":"flash_grenade_1","slug":"flash-grenade","name":"Flash Grenade","category":"custom_node_gears","rarity":4,"tier":1,"years":0,"unlockCost":25000,"buyPrice":4000,"sellPrice":1600,"icon":"flash_grenade_1","type":"Grenade","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["belt_2"],"requiresNames":["Versatile Pouch"],"desc":"A grenade that temporarily blinds enemies.","stats":[["Reuse delay","1 s"],["Draw","0.25 s"],["Use","0.45 s"],["After use","0.6 s"],["Fuse timer","2 s"]],"x":3741,"y":850},{"id":"afak_1","slug":"afak","name":"AFAK","category":"custom_node_gears","rarity":2,"tier":1,"years":5,"unlockCost":5000,"buyPrice":500,"sellPrice":200,"icon":"afak_1","type":"Medicine","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":["painkiller_1"],"requiresNames":["Painkillers"],"desc":"A personal tactical first aid kit.","stats":[["Reuse delay","8 s"],["Draw","0.3 s"],["Use","9 s"],["After use","0.7 s"],["Usable on the move","No"],["Interrupted by jumping","Yes"]],"x":4089,"y":850},{"id":"vest3_m1","slug":"assault-body-armor","name":"Assault Body Armor","category":"custom_node_gears","rarity":4,"tier":2,"years":0,"unlockCost":250000,"buyPrice":70000,"sellPrice":28000,"icon":"vest3_m1","type":"Armor","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["vest2_m1"],"requiresNames":["Medium Body Armor"],"desc":"Standard assault body armor.","stats":[["Armor segments","3"],["Block rate","0"],["Segments","3"]],"x":3219,"y":850},{"id":"backpack_3","slug":"sports-bag-3","name":"Sports Bag","category":"custom_node_gears","rarity":4,"tier":2,"years":0,"unlockCost":35000,"buyPrice":15000,"sellPrice":6000,"icon":"backpack_3","type":"Bag","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["backpack_2"],"requiresNames":["Sports Bag"],"desc":"It can fit a lot of useful items.","stats":[["Inventory rows","4"]],"x":3393,"y":850},{"id":"belt_3","slug":"versatile-pouch-3","name":"Versatile Pouch","category":"custom_node_gears","rarity":4,"tier":2,"years":0,"unlockCost":25000,"buyPrice":2700,"sellPrice":1080,"icon":"belt_3","type":"Bag","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":["belt_2"],"requiresNames":["Versatile Pouch"],"desc":"For quick access to items.","stats":[["Pockets","3"]],"x":3567,"y":850},{"id":"painkiller_2","slug":"painkillers-2","name":"Painkillers","category":"custom_node_gears","rarity":4,"tier":2,"years":0,"unlockCost":20000,"buyPrice":1600,"sellPrice":640,"icon":"painkiller_2","type":"Medicine","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["painkiller_1"],"requiresNames":["Painkillers"],"desc":"A strong medication with an immediate effect.","stats":[["Reuse delay","3 s"],["Draw","0.25 s"],["Use","1.8 s"],["After use","0.6 s"],["Usable on the move","Yes"],["Interrupted by jumping","No"]],"x":3915,"y":850},{"id":"frag_grenade_1","slug":"frag-grenade","name":"Frag Grenade","category":"custom_node_gears","rarity":5,"tier":2,"years":0,"unlockCost":75000,"buyPrice":14960,"sellPrice":5984,"icon":"frag_grenade_1","type":"Grenade","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["flash_grenade_1"],"requiresNames":["Flash Grenade"],"desc":"A grenade that deals significant damage within its blast radius.","stats":[["Reuse delay","1 s"],["Draw","0.25 s"],["Use","0.45 s"],["After use","0.6 s"],["Fuse timer","3 s"],["Max damage","300"]],"x":3741,"y":1062},{"id":"injector_1","slug":"injector-1","name":"Injector","category":"custom_node_gears","rarity":4,"tier":2,"years":0,"unlockCost":25000,"buyPrice":2000,"sellPrice":800,"icon":"injector_1","type":"Medicine","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["painkiller_2"],"requiresNames":["Painkillers"],"desc":"A combination drug for quick health recovery.","stats":[["Reuse delay","4 s"],["Draw","0.4 s"],["Use","0.9 s"],["After use","0.5 s"],["Usable on the move","Yes"],["Interrupted by jumping","No"]],"x":3915,"y":1062},{"id":"armor_plate_2","slug":"steel-plate-2","name":"Steel Plate","category":"custom_node_gears","rarity":5,"tier":3,"years":225,"unlockCost":100000,"buyPrice":5000,"sellPrice":2000,"icon":"armor_plate_2","type":"Armor","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["armor_plate_1"],"requiresNames":["Steel Plate"],"desc":"Restores the integrity of body armor.","stats":[["Reuse delay","0 s"],["Draw","0.25 s"],["Use","1.6 s"],["After use","0.3 s"],["Usable on the move","Yes"],["Interrupted by jumping","No"]],"x":3045,"y":1274},{"id":"vest4_m1","slug":"heavy-body-armor","name":"Heavy Body Armor","category":"custom_node_gears","rarity":5,"tier":3,"years":0,"unlockCost":500000,"buyPrice":140000,"sellPrice":56000,"icon":"vest4_m1","type":"Armor","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["vest3_m1"],"requiresNames":["Assault Body Armor"],"desc":"Standard heavy body armor.","stats":[["Armor segments","4"],["Block rate","0"],["Segments","4"]],"x":3219,"y":1274},{"id":"backpack_4","slug":"sports-bag-4","name":"Sports Bag","category":"custom_node_gears","rarity":5,"tier":3,"years":0,"unlockCost":150000,"buyPrice":40000,"sellPrice":16000,"icon":"backpack_4","type":"Bag","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["backpack_3"],"requiresNames":["Sports Bag"],"desc":"It can fit a lot of useful items.","stats":[["Inventory rows","6"]],"x":3393,"y":1274},{"id":"belt_4","slug":"versatile-pouch-4","name":"Versatile Pouch","category":"custom_node_gears","rarity":5,"tier":3,"years":0,"unlockCost":50000,"buyPrice":12000,"sellPrice":4800,"icon":"belt_4","type":"Bag","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":["belt_3"],"requiresNames":["Versatile Pouch"],"desc":"For quick access to items.","stats":[["Pockets","4"]],"x":3567,"y":1274},{"id":"injector_2","slug":"injector-2","name":"Injector","category":"custom_node_gears","rarity":5,"tier":3,"years":0,"unlockCost":50000,"buyPrice":6000,"sellPrice":2400,"icon":"injector_2","type":"Medicine","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["injector_1"],"requiresNames":["Injector"],"desc":"A combination drug for quick health recovery.","stats":[["Reuse delay","4 s"],["Draw","0.4 s"],["Use","0.9 s"],["After use","0.5 s"],["Usable on the move","Yes"],["Interrupted by jumping","No"]],"x":3915,"y":1274},{"id":"narco_farm_1","slug":"grow-room","name":"Grow Room","category":"custom_node_farm","rarity":4,"tier":1,"years":0,"unlockCost":150000,"buyPrice":100000,"sellPrice":40000,"icon":"narco_farm_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A small farm hidden from prying eyes.","stats":[],"x":2262,"y":-425},{"id":"meth_lab_1","slug":"chemical-laboratory","name":"Chemical Laboratory","category":"custom_node_farm","rarity":4,"tier":1,"years":0,"unlockCost":160000,"buyPrice":110000,"sellPrice":44000,"icon":"meth_lab_1","type":"Structure","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"A garage reequipped for synthesizing chemical substances. Suitable for processing reagent canisters.","stats":[],"x":2436,"y":-425},{"id":"cargo_charge_workbench_garden_bed","slug":"grow-table","name":"Grow Table","category":"custom_node_farm","rarity":2,"tier":1,"years":0,"unlockCost":30000,"buyPrice":40000,"sellPrice":16000,"icon":"cargo_charge_workbench_garden_bed","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["narco_farm_1"],"requiresNames":["Grow Room"],"desc":"A reinforced cultivation table for growing large plants.","stats":[["Cargo slots","6"],["Tick period","36 s"],["Collecting the result","5 s"]],"x":2262,"y":-637},{"id":"cargo_workbench_lab_table_1","slug":"lab-table","name":"Lab Table","category":"custom_node_farm","rarity":2,"tier":1,"years":0,"unlockCost":10000,"buyPrice":15000,"sellPrice":6000,"icon":"cargo_workbench_lab_table_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["meth_lab_1"],"requiresNames":["Chemical Laboratory"],"desc":"An equipped workbench for processing and crushing finished crystals into small pieces.","stats":[["Slots","2"]],"x":2436,"y":-637},{"id":"cargo_production_workbench_1","slug":"chemical-reactor-1","name":"Chemical Reactor","category":"custom_node_farm","rarity":2,"tier":1,"years":0,"unlockCost":20000,"buyPrice":40000,"sellPrice":16000,"icon":"cargo_production_workbench_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["meth_lab_1"],"requiresNames":["Chemical Laboratory"],"desc":"An industrial reactor for synthesizing reagents into a concentrated liquid for subsequent crystallization.","stats":[["Cycle length","900 s"],["Cycles","4"]],"x":2610,"y":-637},{"id":"fan_1","slug":"fan","name":"Fan","category":"custom_node_farm","rarity":2,"tier":1,"years":0,"unlockCost":100000,"buyPrice":25000,"sellPrice":10000,"icon":"fan_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_charge_workbench_garden_bed"],"requiresNames":["Grow Table"],"desc":"A device for air circulation in a room. Can be placed on a Grow Table.","stats":[["Speedup","+12%"]],"x":2262,"y":-850},{"id":"cargo_production_workbench_upgrade_engine_1","slug":"industrial-engine","name":"Industrial Engine","category":"custom_node_farm","rarity":2,"tier":1,"years":0,"unlockCost":10000,"buyPrice":20000,"sellPrice":8000,"icon":"cargo_production_workbench_upgrade_engine_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_production_workbench_1"],"requiresNames":["Chemical Reactor"],"desc":"An industrial engine for a Chemical Reactor. Slightly increases the chance of getting higher quality crystals.","stats":[],"x":2784,"y":-850},{"id":"cargo_charge_workbench_lab_freezer_1","slug":"industrial-freezer-1","name":"Industrial Freezer","category":"custom_node_farm","rarity":2,"tier":1,"years":0,"unlockCost":15000,"buyPrice":20000,"sellPrice":8000,"icon":"cargo_charge_workbench_lab_freezer_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_production_workbench_1"],"requiresNames":["Chemical Reactor"],"desc":"A specialized deep freezer for converting liquid into a solid crystalline structure.","stats":[["Cargo slots","4"],["Tick period","360 s"],["Collecting the result","5 s"]],"x":2958,"y":-850},{"id":"water_pump_2","slug":"water-pump","name":"Water Pump","category":"custom_node_farm","rarity":4,"tier":2,"years":0,"unlockCost":200000,"buyPrice":70000,"sellPrice":28000,"icon":"water_pump_2","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["fan_1"],"requiresNames":["Fan"],"desc":"A device for water supply and circulation. Can be placed on a Grow Table.","stats":[["Speedup","+14%"]],"x":2262,"y":-1062},{"id":"cargo_open_workbench_upgrade_additional_slot_2","slug":"laboratory-scales","name":"Laboratory Scales","category":"custom_node_farm","rarity":2,"tier":2,"years":335,"unlockCost":15000,"buyPrice":15000,"sellPrice":6000,"icon":"cargo_open_workbench_upgrade_additional_slot_2","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_workbench_lab_table_1"],"requiresNames":["Lab Table"],"desc":"Ensures precise dosage of raw materials and prepares crystals for further crushing and packaging. Installed on a Lab Bench.","stats":[],"x":2436,"y":-1062},{"id":"cargo_production_workbench_2","slug":"chemical-reactor-2","name":"Chemical Reactor","category":"custom_node_farm","rarity":4,"tier":2,"years":0,"unlockCost":150000,"buyPrice":300000,"sellPrice":120000,"icon":"cargo_production_workbench_2","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_production_workbench_1"],"requiresNames":["Chemical Reactor"],"desc":"An industrial reactor for synthesizing reagents into a concentrated liquid for subsequent crystallization. Allows you to produce even more, even faster.","stats":[["Cycle length","530 s"],["Cycles","6"]],"x":2610,"y":-1062},{"id":"cargo_production_workbench_upgrade_thermometer_1","slug":"industrial-thermometer","name":"Industrial Thermometer","category":"custom_node_farm","rarity":4,"tier":2,"years":0,"unlockCost":50000,"buyPrice":120000,"sellPrice":48000,"icon":"cargo_production_workbench_upgrade_thermometer_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_production_workbench_upgrade_engine_1"],"requiresNames":["Industrial Engine"],"desc":"A high-precision sensor for the Chemical Reactor. Significantly increases the chance of getting higher quality crystals.","stats":[],"x":2784,"y":-1062},{"id":"cargo_charge_workbench_lab_freezer_2","slug":"industrial-freezer-2","name":"Industrial Freezer","category":"custom_node_farm","rarity":4,"tier":2,"years":0,"unlockCost":30000,"buyPrice":90000,"sellPrice":36000,"icon":"cargo_charge_workbench_lab_freezer_2","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_charge_workbench_lab_freezer_1"],"requiresNames":["Industrial Freezer"],"desc":"A specialized deep freezer for converting liquid into a solid crystalline structure.","stats":[["Cargo slots","6"],["Tick period","360 s"],["Collecting the result","5 s"]],"x":2958,"y":-1062},{"id":"cargo_charge_workbench_upgrade_evaporator_1","slug":"improved-evaporator","name":"Improved Evaporator","category":"custom_node_farm","rarity":4,"tier":2,"years":0,"unlockCost":40000,"buyPrice":100000,"sellPrice":40000,"icon":"cargo_charge_workbench_upgrade_evaporator_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_charge_workbench_lab_freezer_1"],"requiresNames":["Industrial Freezer"],"desc":"Accelerates substance processing and optimizes cooling, increasing overall system performance. Installed in an Industrial Freezer.","stats":[["Speedup","+11,7%"]],"x":3132,"y":-1062},{"id":"uv_lamp_3","slug":"uv-lamp","name":"UV Lamp","category":"custom_node_farm","rarity":5,"tier":3,"years":0,"unlockCost":500000,"buyPrice":250000,"sellPrice":100000,"icon":"uv_lamp_3","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["water_pump_2"],"requiresNames":["Water Pump"],"desc":"A light source that accelerates plant growth. Can be placed on a Grow Table.","stats":[["Speedup","+24%"]],"x":2262,"y":-1274},{"id":"cargo_production_workbench_3","slug":"chemical-reactor-3","name":"Chemical Reactor","category":"custom_node_farm","rarity":5,"tier":3,"years":0,"unlockCost":350000,"buyPrice":700000,"sellPrice":280000,"icon":"cargo_production_workbench_3","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_production_workbench_2"],"requiresNames":["Chemical Reactor"],"desc":"An industrial reactor for synthesizing reagents into a concentrated liquid for subsequent crystallization. Provides maximum production speed and volume.","stats":[["Cycle length","337 s"],["Cycles","8"]],"x":2610,"y":-1274},{"id":"CargoProductionWorkbenchUpgradeConverter1","slug":"chemical-converter","name":"Chemical Converter","category":"custom_node_farm","rarity":5,"tier":3,"years":0,"unlockCost":150000,"buyPrice":300000,"sellPrice":120000,"icon":"cargo_production_workbench_upgrade_converter_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_production_workbench_upgrade_thermometer_1"],"requiresNames":["Industrial Thermometer"],"desc":"A chemical converter for the Chemical Reactor. Greatly increases the chance of getting higher quality crystals.","stats":[],"x":2784,"y":-1274},{"id":"cargo_charge_workbench_lab_freezer_3","slug":"industrial-freezer-3","name":"Industrial Freezer","category":"custom_node_farm","rarity":5,"tier":3,"years":0,"unlockCost":100000,"buyPrice":250000,"sellPrice":100000,"icon":"cargo_charge_workbench_lab_freezer_3","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_charge_workbench_lab_freezer_2"],"requiresNames":["Industrial Freezer"],"desc":"A specialized deep freezer for converting liquid into a solid crystalline structure.","stats":[["Cargo slots","8"],["Tick period","360 s"],["Collecting the result","5 s"]],"x":2958,"y":-1274},{"id":"cargo_charge_workbench_upgrade_refrigerant_1","slug":"quality-refrigerant","name":"Quality Refrigerant","category":"custom_node_farm","rarity":5,"tier":3,"years":0,"unlockCost":100000,"buyPrice":250000,"sellPrice":100000,"icon":"cargo_charge_workbench_upgrade_refrigerant_1","type":"Workbench Upgrade","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["cargo_charge_workbench_upgrade_evaporator_1"],"requiresNames":["Improved Evaporator"],"desc":"A substance with high thermal conductivity. Accelerates cooling and helps maintain ultra-low temperatures. Installed in an Industrial Freezer.","stats":[["Speedup","+13%"]],"x":3132,"y":-1274},{"id":"action_camera_1_cumulative","slug":"action-camera-1","name":"Action Camera","category":"custom_node_gadjets","rarity":2,"tier":null,"years":0,"unlockCost":5000,"buyPrice":15000,"sellPrice":1500,"icon":"action_camera_1_cumulative","type":"Electronics","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"Filled by performing certain criminal activities. When full, can be sold for a good price.","stats":[["Points needed to fill","40"]],"x":3654,"y":-425},{"id":"lockpick_1","slug":"lockpick","name":"Lockpick","category":"custom_node_gadjets","rarity":2,"tier":null,"years":0,"unlockCost":5000,"buyPrice":99,"sellPrice":40,"icon":"lockpick_1","type":"Tool","size":"1 \u00d7 1","stack":20,"isNew":false,"requires":[],"requiresNames":[],"desc":"Allows you to unlock doors and containers without setting off the alarm, as well as unlock someone else's trunk.","stats":[],"x":4002,"y":-425},{"id":"police_radio_1","slug":"police-radio-police-radio-1","name":"Police Radio","category":"custom_node_gadjets","rarity":4,"tier":2,"years":60,"unlockCost":25000,"buyPrice":10000,"sellPrice":1000,"icon":"police_radio_1","type":"Tool","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":[],"requiresNames":[],"desc":"Shows the location of the nearest patrols on the map and the Looty Bay encounter feed.","stats":[],"x":4350,"y":-425},{"id":"storage_lockpick_1","slug":"master-key","name":"Master Key","category":"custom_node_gadjets","rarity":4,"tier":2,"years":0,"unlockCost":50000,"buyPrice":55000,"sellPrice":22000,"icon":"storage_lockpick_1","type":"Tool","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":["lockpick_1"],"requiresNames":["Lockpick"],"desc":"A key to access other players' protected storages.","stats":[],"x":4002,"y":-637},{"id":"mini_drill_1","slug":"mini-drill","name":"Mini Drill","category":"custom_node_gadjets","rarity":4,"tier":2,"years":0,"unlockCost":100000,"buyPrice":18000,"sellPrice":7200,"icon":"mini_drill_1","type":"Tool","size":"2 \u00d7 2","stack":null,"isNew":false,"requires":["lockpick_1"],"requiresNames":["Lockpick"],"desc":"Compact and precise. Quickly cracks safe locks.","stats":[],"x":4176,"y":-637},{"id":"cargo_manifest_2_cumulative","slug":"cargo-sheet-2","name":"Cargo Sheet","category":"custom_node_gadjets","rarity":4,"tier":2,"years":410,"unlockCost":50000,"buyPrice":30000,"sellPrice":3000,"icon":"cargo_manifest_2_cumulative","type":"Cargo Sheet","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["action_camera_1_cumulative"],"requiresNames":["Action Camera"],"desc":"Filled by every cargo delivery to the Smuggler. When full, can be sold for a good price.","stats":[["Points needed to fill","12"]],"x":3480,"y":-850},{"id":"action_camera_2_cumulative","slug":"action-camera-2","name":"Action Camera","category":"custom_node_gadjets","rarity":4,"tier":2,"years":0,"unlockCost":35000,"buyPrice":30000,"sellPrice":3000,"icon":"action_camera_2_cumulative","type":"Electronics","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["action_camera_1_cumulative"],"requiresNames":["Action Camera"],"desc":"Filled by performing certain criminal activities. When full, can be bartered or sold for a good price.","stats":[["Points needed to fill","70"]],"x":3654,"y":-850},{"id":"tablet_1_cumulative","slug":"code-tablet-1","name":"Code Tablet","category":"custom_node_gadjets","rarity":4,"tier":2,"years":0,"unlockCost":25000,"buyPrice":20000,"sellPrice":2000,"icon":"tablet_1_cumulative","type":"Tool","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["action_camera_1_cumulative"],"requiresNames":["Action Camera"],"desc":"Filled by cracking safes in Looty Bay. When full, can be bartered or sold for a good price.","stats":[["Points needed to fill","4"]],"x":3828,"y":-850},{"id":"usb_1_cumulative","slug":"usb-hacking-tool-1","name":"USB Hacking Tool","category":"custom_node_gadjets","rarity":5,"tier":2,"years":0,"unlockCost":50000,"buyPrice":50000,"sellPrice":5000,"icon":"usb_1_cumulative","type":"Tool","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":["tablet_1_cumulative"],"requiresNames":["Code Tablet"],"desc":"Filled by hacking computers in locked rooms. When full, can be bartered or sold for a good price.","stats":[["Points needed to fill","5"]],"x":3828,"y":-1062},{"id":"action_camera_3_cumulative","slug":"action-camera-3","name":"Action Camera","category":"custom_node_gadjets","rarity":5,"tier":3,"years":0,"unlockCost":80000,"buyPrice":50000,"sellPrice":5000,"icon":"action_camera_3_cumulative","type":"Electronics","size":"2 \u00d7 1","stack":null,"isNew":false,"requires":["action_camera_2_cumulative"],"requiresNames":["Action Camera"],"desc":"Filled by performing certain criminal activities. When full, can be sold for a good price.","stats":[["Points needed to fill","100"]],"x":3654,"y":-1274},{"id":"deposit_box_1_cumulative","slug":"deposit-box-keys-1","name":"Deposit Box Keys","category":"custom_node_gadjets","rarity":5,"tier":3,"years":0,"unlockCost":100000,"buyPrice":100000,"sellPrice":10000,"icon":"deposit_box_1_cumulative","type":"Tool","size":"1 \u00d7 1","stack":null,"isNew":false,"requires":["usb_1_cumulative"],"requiresNames":["USB Hacking Tool"],"desc":"Filled by cracking deposit boxes. When full, can be bartered for the bank's gold vault's ID Card or sold for a good price.","stats":[["Points needed to fill","60"]],"x":3828,"y":-1274},{"id":"smoke-grenade","slug":"smoke-grenade","name":"Smoke Grenade","category":"shop_direct","rarity":4,"tier":1,"years":0,"unlockCost":0,"buyPrice":5040,"sellPrice":2016,"icon":"smoke_grenade_1","type":"Grenade","size":"1 \u00d7 1","stack":5,"isNew":false,"requires":[],"requiresNames":[],"desc":"A grenade that creates a smoke screen upon detonation.","stats":[["Reuse delay","1 s"],["Draw","0.25 s"],["Use","0.45 s"],["After use","0.6 s"],["Fuse timer","2 s"]],"x":4524,"y":425}]};
+
+    const RARITY_META = {
+      1: { label: 'Common', text: 'text-slate-300', dot: 'bg-slate-400' },
+      2: { label: 'Uncommon', text: 'text-emerald-400', dot: 'bg-emerald-400' },
+      4: { label: 'Epic', text: 'text-purple-400', dot: 'bg-purple-400' },
+      5: { label: 'Legendary', text: 'text-amber-400', dot: 'bg-amber-400' },
+      6: { label: 'Exotic', text: 'text-rose-400', dot: 'bg-rose-400' }
+    };
+    const TIER_ROMAN = { 1: 'I', 2: 'II', 3: 'III' };
+    const ICON_BASE = 'https://static.metaforge.app/rob-run/items/';
+    const FALLBACK_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23161F30'/%3E%3Cpath d='M20 26l12-7 12 7v14l-12 7-12-7z' fill='none' stroke='%2364748B' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cpath d='M20 26l12 7 12-7M32 33v14' fill='none' stroke='%2364748B' stroke-width='2.5'/%3E%3C/svg%3E";
+
+    window.handleImgError = function(img) {
+      img.onerror = null;
+      img.src = FALLBACK_SVG;
+    };
+
+    const STORAGE_KEY = 'robrun_larry_tree_planner_v1';
+    const NODE_W = 152;
+    const NODE_H = 166;
+    const CAT_Y_UP = -175;
+    const CAT_Y_DOWN = 175;
+    const SPINE_Y = 0;
+
+    const ITEMS_BY_ID = new Map(TREE.items.map(it => [it.id, it]));
+    const CATS_BY_ID = new Map(TREE.categories.map(c => [c.id, c]));
+    const CHILDREN_MAP = new Map();
+    TREE.items.forEach(it => {
+      (it.requires || []).forEach(r => {
+        if (!CHILDREN_MAP.has(r)) CHILDREN_MAP.set(r, []);
+        CHILDREN_MAP.get(r).push(it.id);
+      });
+    });
+
+    const state = {
+      checkedUnlock: new Set(),
+      checkedBuy: new Set(),
+      buyQty: {},
+      autoPrereqs: false,
+      selectedId: null,
+      activeBranch: null,
+      search: '',
+      tier: 'all',
+      selectionFilter: 'all',
+      // Camera transform: screen = world * scale + tx/ty
+      tx: 0,
+      ty: 0,
+      scale: 0.65,
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const p = JSON.parse(raw);
+        if (Array.isArray(p.checkedUnlock)) p.checkedUnlock.forEach(id => { if (ITEMS_BY_ID.has(id)) state.checkedUnlock.add(id); });
+        if (Array.isArray(p.checkedBuy)) p.checkedBuy.forEach(id => { if (ITEMS_BY_ID.has(id)) state.checkedBuy.add(id); });
+        if (p.buyQty && typeof p.buyQty === 'object') {
+          Object.entries(p.buyQty).forEach(([id, q]) => {
+            const n = parseInt(q, 10);
+            if (ITEMS_BY_ID.has(id) && n >= 1 && n <= 99) state.buyQty[id] = n;
+          });
+        }
+        if (typeof p.autoPrereqs === 'boolean') state.autoPrereqs = p.autoPrereqs;
+      } catch (e) {}
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          checkedUnlock: Array.from(state.checkedUnlock),
+          checkedBuy: Array.from(state.checkedBuy),
+          buyQty: state.buyQty,
+          autoPrereqs: state.autoPrereqs
+        }));
+      } catch (e) {}
+    }
+
+    function fmtMoney(n) {
+      return '$' + (Number(n) || 0).toLocaleString('en-US');
+    }
+
+    function fmtShort(n) {
+      const v = Number(n) || 0;
+      if (v === 0) return '$0';
+      if (v >= 1000000) return '$' + (v / 1000000).toFixed(v % 1000000 === 0 ? 0 : 2).replace(/\.?0+$/, '') + 'M';
+      if (v >= 1000) return '$' + (v / 1000).toFixed(v % 1000 === 0 ? 0 : 1).replace(/\.0$/, '') + 'K';
+      return '$' + v;
+    }
+
+    function escHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function getQty(id) { return state.buyQty[id] || 1; }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      const txt = document.getElementById('toastMsg');
+      if (!el || !txt) return;
+      txt.textContent = msg;
+      el.classList.remove('opacity-0', 'translate-y-2');
+      el.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.add('opacity-0', 'translate-y-2');
+        el.classList.remove('opacity-100', 'translate-y-0');
+      }, 1900);
+    }
+
+    function collectAncestors(id, acc = new Set()) {
+      const it = ITEMS_BY_ID.get(id);
+      if (!it) return acc;
+      (it.requires || []).forEach(r => {
+        if (!acc.has(r) && ITEMS_BY_ID.has(r)) {
+          acc.add(r);
+          collectAncestors(r, acc);
+        }
+      });
+      return acc;
+    }
+
+    function collectDescendants(id, acc = new Set()) {
+      (CHILDREN_MAP.get(id) || []).forEach(k => {
+        if (!acc.has(k)) {
+          acc.add(k);
+          collectDescendants(k, acc);
+        }
+      });
+      return acc;
+    }
+
+    function toggleUnlock(id) {
+      if (state.checkedUnlock.has(id)) {
+        state.checkedUnlock.delete(id);
+        if (state.autoPrereqs) collectDescendants(id).forEach(d => state.checkedUnlock.delete(d));
+      } else {
+        state.checkedUnlock.add(id);
+        if (state.autoPrereqs) collectAncestors(id).forEach(a => state.checkedUnlock.add(a));
+      }
+      saveState();
+      updateUI();
+    }
+
+    function toggleBuy(id) {
+      if (state.checkedBuy.has(id)) {
+        state.checkedBuy.delete(id);
+      } else {
+        state.checkedBuy.add(id);
+        if (!state.buyQty[id]) state.buyQty[id] = 1;
+      }
+      saveState();
+      updateUI();
+    }
+
+    function adjustQty(id, delta) {
+      state.buyQty[id] = Math.min(99, Math.max(1, getQty(id) + delta));
+      state.checkedBuy.add(id);
+      saveState();
+      updateUI();
+    }
+
+    function computeTotals() {
+      let unlockTotal = 0, unlockCount = 0, buyTotal = 0, buyCount = 0, buyUnits = 0, maxTier = 0, maxYears = 0;
+      const byCategory = {};
+      TREE.categories.forEach(c => {
+        byCategory[c.id] = { unlockTotal: 0, unlockCount: 0, buyTotal: 0, buyCount: 0, buyUnits: 0 };
+      });
+
+      TREE.items.forEach(it => {
+        const cb = byCategory[it.category];
+        if (state.checkedUnlock.has(it.id)) {
+          unlockTotal += it.unlockCost;
+          unlockCount += 1;
+          if ((it.tier || 0) > maxTier) maxTier = it.tier;
+          if ((it.years || 0) > maxYears) maxYears = it.years;
+          if (cb) { cb.unlockTotal += it.unlockCost; cb.unlockCount += 1; }
+        }
+        if (state.checkedBuy.has(it.id)) {
+          const q = getQty(it.id);
+          const line = it.buyPrice * q;
+          buyTotal += line;
+          buyCount += 1;
+          buyUnits += q;
+          if (cb) { cb.buyTotal += line; cb.buyCount += 1; cb.buyUnits += q; }
+        }
+      });
+
+      return { unlockTotal, unlockCount, buyTotal, buyCount, buyUnits, grandTotal: unlockTotal + buyTotal, maxTier, maxYears, byCategory };
+    }
+
+    function itemMatchesFilters(it) {
+      if (state.tier !== 'all' && String(it.tier || 0) !== state.tier) return false;
+      const isSel = state.checkedUnlock.has(it.id) || state.checkedBuy.has(it.id);
+      if (state.selectionFilter === 'selected' && !isSel) return false;
+      if (state.selectionFilter === 'unselected' && isSel) return false;
+      const q = state.search.trim().toLowerCase();
+      if (q) {
+        const hay = (it.name + ' ' + it.desc + ' ' + it.type + ' ' + (CATS_BY_ID.get(it.category)?.label || '')).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }
+
+    function hasActiveFilter() {
+      return state.tier !== 'all' || state.selectionFilter !== 'all' || state.search.trim().length > 0;
+    }
+
+    // Build initial static DOM for Larry's Tree once, then update classes/text fast
+    function buildTreeDOM() {
+      const layer = document.getElementById('nodesLayer');
+      let html = '';
+
+      // 1. Larry's Hub Node at (TREE.larry.x, 0)
+      html += `
+        <div style="position:absolute;left:${TREE.larry.x}px;top:${SPINE_Y}px;transform:translate(-50%,-50%);width:220px;"
+             class="rounded-2xl bg-gradient-to-br from-slate-800 to-slate-950 border-2 border-lime-400/60 shadow-2xl p-3 text-center pointer-events-auto">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-lime-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+            <i data-lucide="crown" class="w-3 h-3"></i>
+            <span>Black Market Hub</span>
+          </div>
+          <div class="text-base font-extrabold text-white">${escHtml(TREE.larry.name)}</div>
+          <p class="text-[11px] text-slate-400 leading-snug mt-0.5">${escHtml(TREE.larry.text)}</p>
+        </div>
+      `;
+
+      // 2. Category Branch Headers with per-branch quick tick buttons
+      TREE.categories.forEach(c => {
+        const cy = c.up ? CAT_Y_UP : CAT_Y_DOWN;
+        const count = TREE.items.filter(it => it.category === c.id).length;
+        html += `
+          <div data-cat-header="${escHtml(c.id)}"
+               style="position:absolute;left:${c.x}px;top:${cy}px;transform:translate(-50%,-50%);width:210px;"
+               class="rounded-xl bg-surface/95 border border-slate-600/80 shadow-xl px-3 py-2 text-center pointer-events-auto">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-extrabold text-white tracking-tight truncate">${escHtml(c.label)}</span>
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-obsidian text-slate-300 border border-slate-700">${count}</span>
+            </div>
+            <div class="mt-1 flex items-center justify-between text-[10px] tabular-nums text-slate-400" id="cat-sum-${escHtml(c.id)}">
+              <span>U: <strong class="text-lime-300">$0</strong></span>
+              <span>B: <strong class="text-amber-300">$0</strong></span>
+            </div>
+            <div class="mt-1.5 grid grid-cols-3 gap-1">
+              <button type="button" data-action="branch-tick-u" data-cat="${escHtml(c.id)}" class="px-1 py-0.5 rounded bg-lime-400/15 hover:bg-lime-400/30 border border-lime-400/35 text-[9px] font-bold text-lime-300 cursor-pointer">+Unlock</button>
+              <button type="button" data-action="branch-tick-b" data-cat="${escHtml(c.id)}" class="px-1 py-0.5 rounded bg-amber-400/15 hover:bg-amber-400/30 border border-amber-400/35 text-[9px] font-bold text-amber-300 cursor-pointer">+Buy</button>
+              <button type="button" data-action="branch-clear" data-cat="${escHtml(c.id)}" class="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[9px] font-bold text-slate-300 cursor-pointer">Clear</button>
+            </div>
+          </div>
+        `;
+      });
+
+      // 3. All 174 Item Nodes
+      TREE.items.forEach(it => {
+        const iconUrl = ICON_BASE + encodeURIComponent(it.icon) + '.webp';
+        const tierLabel = it.tier ? ('T' + (TIER_ROMAN[it.tier] || it.tier)) : 'Any';
+        html += `
+          <div id="node-${escHtml(it.id)}" data-node-id="${escHtml(it.id)}" class="tree-node" style="left:${it.x}px;top:${it.y}px;">
+            <div class="h-1 w-full r-bar-${it.rarity} shrink-0"></div>
+
+            <!-- Clickable Top Area: Picture + Name + Badges (opens Inspector) -->
+            <button type="button" data-action="inspect" data-id="${escHtml(it.id)}" class="flex-1 px-2 pt-1.5 pb-1 flex flex-col items-center text-center cursor-pointer hover:bg-slate-800/40 transition min-h-0">
+              <div class="relative w-full flex items-center justify-center">
+                <div class="w-12 h-12 rounded-lg border r-box-${it.rarity} p-1 flex items-center justify-center overflow-hidden">
+                  <img src="${iconUrl}" alt="${escHtml(it.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="handleImgError(this)" class="w-full h-full object-contain drop-shadow" />
+                </div>
+                <span class="absolute top-0 left-0 text-[9px] font-extrabold px-1 py-0.5 rounded ${it.tier ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-300 border border-slate-700'}">${tierLabel}</span>
+                ${it.years > 0 ? `<span class="absolute top-0 right-0 text-[9px] font-extrabold px-1 py-0.5 rounded bg-rose-500/25 text-rose-300 border border-rose-500/40">${it.years}y</span>` : ''}
+                ${it.isNew && !(it.years > 0) ? `<span class="absolute top-0 right-0 text-[8px] font-extrabold px-1 py-0.5 rounded bg-lime-400 text-slate-950">NEW</span>` : ''}
+              </div>
+              <div class="mt-1 text-[11px] font-bold text-white leading-tight line-clamp-2 w-full" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+            </button>
+
+            <!-- Bottom Tick/Untick Controls Directly Under the Item -->
+            <div class="px-1.5 pb-1.5 pt-1 border-t border-slate-800/90 bg-obsidian/70 grid grid-cols-2 gap-1 shrink-0">
+              <button
+                type="button"
+                id="btn-u-${escHtml(it.id)}"
+                data-action="toggle-unlock"
+                data-id="${escHtml(it.id)}"
+                title="Tick/Untick Unlock (${fmtMoney(it.unlockCost)})"
+                class="rounded-lg border px-1.5 py-1 flex items-center justify-between gap-1 text-left transition cursor-pointer bg-panel border-slate-700/80 hover:border-lime-400/50"
+              >
+                <div class="min-w-0">
+                  <div class="text-[8px] font-extrabold uppercase tracking-wider text-lime-400 leading-none">Unlock</div>
+                  <div class="text-[10px] font-extrabold tabular-nums text-slate-200 leading-tight truncate mt-0.5">${fmtShort(it.unlockCost)}</div>
+                </div>
+                <span class="u-box w-3.5 h-3.5 rounded border border-slate-600 flex items-center justify-center shrink-0 text-transparent">
+                  <svg viewBox="0 0 12 12" class="w-2.5 h-2.5 fill-none stroke-current stroke-[2.5]"><path d="M2.2 6.2 4.8 8.8 9.8 3.2"/></svg>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                id="btn-b-${escHtml(it.id)}"
+                data-action="toggle-buy"
+                data-id="${escHtml(it.id)}"
+                title="Tick/Untick Buy (${fmtMoney(it.buyPrice)})"
+                class="rounded-lg border px-1.5 py-1 flex items-center justify-between gap-1 text-left transition cursor-pointer bg-panel border-slate-700/80 hover:border-amber-400/50"
+              >
+                <div class="min-w-0">
+                  <div class="b-lbl text-[8px] font-extrabold uppercase tracking-wider text-amber-400 leading-none">Buy</div>
+                  <div class="b-val text-[10px] font-extrabold tabular-nums text-slate-200 leading-tight truncate mt-0.5">${fmtShort(it.buyPrice)}</div>
+                </div>
+                <span class="b-box w-3.5 h-3.5 rounded border border-slate-600 flex items-center justify-center shrink-0 text-transparent">
+                  <svg viewBox="0 0 12 12" class="w-2.5 h-2.5 fill-none stroke-current stroke-[2.5]"><path d="M2.2 6.2 4.8 8.8 9.8 3.2"/></svg>
+                </span>
+              </button>
+            </div>
+          </div>
+        `;
+      });
+
+      layer.innerHTML = html;
+      lucide.createIcons();
+    }
+
+    function renderWires() {
+      const svg = document.getElementById('wiresSvg');
+      const lines = [];
+
+      // Central horizontal spine connecting all category headers and Larry
+      const xs = [TREE.larry.x, ...TREE.categories.map(c => c.x)];
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      lines.push(`<path d="M ${minX} ${SPINE_Y} H ${maxX}" stroke="#334155" stroke-width="4" fill="none" stroke-linecap="round"/>`);
+
+      // Spine to category headers + category headers to root nodes
+      TREE.categories.forEach(c => {
+        const cy = c.up ? CAT_Y_UP : CAT_Y_DOWN;
+        lines.push(`<path d="M ${c.x} ${SPINE_Y} V ${cy}" stroke="#334155" stroke-width="3" fill="none"/>`);
+
+        const roots = TREE.items.filter(it => it.category === c.id && (!it.requires || it.requires.length === 0));
+        const headerEdgeY = c.up ? (cy - 42) : (cy + 42);
+        const busY = c.up ? (headerEdgeY - 38) : (headerEdgeY + 38);
+
+        roots.forEach(r => {
+          const targetY = c.up ? (r.y + NODE_H / 2) : (r.y - NODE_H / 2);
+          const unlocked = state.checkedUnlock.has(r.id);
+          const color = unlocked ? '#A3E635' : '#2D3B52';
+          const width = unlocked ? 2.8 : 2;
+          lines.push(`<path d="M ${c.x} ${headerEdgeY} V ${busY} H ${r.x} V ${targetY}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linejoin="round"/>`);
+        });
+      });
+
+      // Dependency edges between items (requires -> item)
+      TREE.items.forEach(child => {
+        const cat = CATS_BY_ID.get(child.category);
+        const up = cat ? cat.up : false;
+        (child.requires || []).forEach(reqId => {
+          const parent = ITEMS_BY_ID.get(reqId);
+          if (!parent) return;
+          const pY = up ? (parent.y - NODE_H / 2) : (parent.y + NODE_H / 2);
+          const cY = up ? (child.y + NODE_H / 2) : (child.y - NODE_H / 2);
+          const midY = (pY + cY) / 2;
+          const bothUnlocked = state.checkedUnlock.has(parent.id) && state.checkedUnlock.has(child.id);
+          const parentUnlocked = state.checkedUnlock.has(parent.id);
+          const color = bothUnlocked ? '#A3E635' : (parentUnlocked ? 'rgba(163,230,53,0.42)' : '#2D3B52');
+          const width = bothUnlocked ? 3 : 2;
+          lines.push(`<path d="M ${parent.x} ${pY} V ${midY} H ${child.x} V ${cY}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linejoin="round"/>`);
+        });
+      });
+
+      svg.innerHTML = lines.join('');
+    }
+
+    function updateNodesVisuals(totals) {
+      const filtering = hasActiveFilter();
+
+      // Update category header subtotals
+      TREE.categories.forEach(c => {
+        const cb = totals.byCategory[c.id];
+        const el = document.getElementById('cat-sum-' + c.id);
+        if (el) {
+          el.innerHTML = `<span>U: <strong class="text-lime-300">${fmtShort(cb.unlockTotal)}</strong></span><span>B: <strong class="text-amber-300">${fmtShort(cb.buyTotal)}</strong></span>`;
+        }
+      });
+
+      // Update each item node
+      TREE.items.forEach(it => {
+        const el = document.getElementById('node-' + it.id);
+        if (!el) return;
+        const u = state.checkedUnlock.has(it.id);
+        const b = state.checkedBuy.has(it.id);
+        const q = getQty(it.id);
+        const match = itemMatchesFilters(it);
+
+        el.classList.toggle('is-unlock', u);
+        el.classList.toggle('is-buy', b);
+        el.classList.toggle('is-selected', state.selectedId === it.id);
+        el.classList.toggle('is-dimmed', filtering && !match);
+        el.classList.toggle('is-match', filtering && match && state.search.trim().length > 0);
+
+        const uBtn = document.getElementById('btn-u-' + it.id);
+        if (uBtn) {
+          uBtn.className = 'rounded-lg border px-1.5 py-1 flex items-center justify-between gap-1 text-left transition cursor-pointer ' + (
+            u ? 'bg-lime-400/20 border-lime-400/70' : 'bg-panel border-slate-700/80 hover:border-lime-400/50'
+          );
+          const uBox = uBtn.querySelector('.u-box');
+          if (uBox) {
+            uBox.className = 'u-box w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ' + (
+              u ? 'bg-lime-400 border-lime-300 text-slate-950' : 'border-slate-600 text-transparent'
+            );
+          }
+        }
+
+        const bBtn = document.getElementById('btn-b-' + it.id);
+        if (bBtn) {
+          bBtn.className = 'rounded-lg border px-1.5 py-1 flex items-center justify-between gap-1 text-left transition cursor-pointer ' + (
+            b ? 'bg-amber-400/20 border-amber-400/70' : 'bg-panel border-slate-700/80 hover:border-amber-400/50'
+          );
+          const bLbl = bBtn.querySelector('.b-lbl');
+          const bVal = bBtn.querySelector('.b-val');
+          const bBox = bBtn.querySelector('.b-box');
+          if (bLbl) bLbl.textContent = b && q > 1 ? ('Buy ×' + q) : 'Buy';
+          if (bVal) bVal.textContent = fmtShort(b ? it.buyPrice * q : it.buyPrice);
+          if (bBox) {
+            bBox.className = 'b-box w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ' + (
+              b ? 'bg-amber-400 border-amber-300 text-slate-950' : 'border-slate-600 text-transparent'
+            );
+          }
+        }
+      });
+    }
+
+    function renderSummary(totals) {
+      document.getElementById('unlockTotalDisplay').textContent = fmtMoney(totals.unlockTotal);
+      document.getElementById('unlockCountBadge').textContent = `(${totals.unlockCount})`;
+      document.getElementById('buyTotalDisplay').textContent = fmtMoney(totals.buyTotal);
+      document.getElementById('buyCountBadge').textContent = `(${totals.buyUnits})`;
+      document.getElementById('grandTotalDisplay').textContent = fmtMoney(totals.grandTotal);
+
+      const parts = [];
+      if (totals.maxTier > 0) parts.push('Tier ' + TIER_ROMAN[totals.maxTier]);
+      if (totals.maxYears > 0) parts.push(totals.maxYears + 'y jail');
+      document.getElementById('reqBadgesMini').textContent = parts.length ? ('· ' + parts.join(' · ')) : '';
+    }
+
+    function renderBranchBar() {
+      const bar = document.getElementById('branchBar');
+      const pills = TREE.categories.map(c => {
+        const catItems = TREE.items.filter(it => it.category === c.id);
+        const sel = catItems.filter(it => state.checkedUnlock.has(it.id) || state.checkedBuy.has(it.id)).length;
+        const active = state.activeBranch === c.id;
+        return `
+          <button type="button" data-jump-branch="${escHtml(c.id)}"
+            class="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+              active
+                ? 'bg-lime-400 text-slate-950 border-lime-300'
+                : 'bg-panel text-slate-300 border-slate-800 hover:border-slate-600 hover:text-white'
+            }">
+            <span>${escHtml(c.label)}</span>
+            ${sel > 0 ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-slate-950' : 'bg-lime-400'}"></span>` : ''}
+          </button>
+        `;
+      }).join('');
+      bar.innerHTML = pills;
+    }
+
+    function renderFilterStyles() {
+      document.querySelectorAll('.tier-btn').forEach(btn => {
+        const active = btn.dataset.tier === state.tier;
+        btn.className = 'tier-btn px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ' + (
+          active ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+        );
+      });
+      document.getElementById('clearSearchBtn').classList.toggle('hidden', !state.search);
+      document.getElementById('autoPrereqsToggle').checked = state.autoPrereqs;
+    }
+
+    function renderSearchDropdown() {
+      const dd = document.getElementById('searchDropdown');
+      const q = state.search.trim().toLowerCase();
+      if (!q) {
+        dd.classList.add('hidden');
+        dd.innerHTML = '';
+        return;
+      }
+      const matches = TREE.items.filter(it => itemMatchesFilters(it)).slice(0, 12);
+      if (matches.length === 0) {
+        dd.innerHTML = `<div class="px-3 py-2.5 text-xs text-slate-400">No items match "${escHtml(state.search)}"</div>`;
+      } else {
+        dd.innerHTML = matches.map(it => `
+          <button type="button" data-jump-node="${escHtml(it.id)}" class="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-800/80 text-left cursor-pointer">
+            <div class="flex items-center gap-2 min-w-0">
+              <img src="${ICON_BASE + encodeURIComponent(it.icon)}.webp" alt="" referrerpolicy="no-referrer" onerror="handleImgError(this)" class="w-6 h-6 object-contain shrink-0" />
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-white truncate">${escHtml(it.name)}</div>
+                <div class="text-[10px] text-slate-400 truncate">${escHtml(CATS_BY_ID.get(it.category)?.label || '')}</div>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold text-lime-300 tabular-nums shrink-0">${fmtShort(it.unlockCost)}</span>
+          </button>
+        `).join('');
+      }
+      dd.classList.remove('hidden');
+    }
+
+    function renderInspector() {
+      const drawer = document.getElementById('inspectorDrawer');
+      const body = document.getElementById('inspectorBody');
+      if (!state.selectedId || !ITEMS_BY_ID.has(state.selectedId)) {
+        drawer.classList.add('hidden');
+        drawer.classList.remove('flex');
+        return;
+      }
+      const it = ITEMS_BY_ID.get(state.selectedId);
+      const r = RARITY_META[it.rarity] || RARITY_META[1];
+      const u = state.checkedUnlock.has(it.id);
+      const b = state.checkedBuy.has(it.id);
+      const q = getQty(it.id);
+      const iconUrl = ICON_BASE + encodeURIComponent(it.icon) + '.webp';
+
+      body.innerHTML = `
+        <div class="flex items-start gap-3">
+          <div class="w-16 h-16 rounded-xl border r-box-${it.rarity} p-1.5 flex items-center justify-center shrink-0">
+            <img src="${iconUrl}" alt="${escHtml(it.name)}" referrerpolicy="no-referrer" onerror="handleImgError(this)" class="w-full h-full object-contain drop-shadow" />
+          </div>
+          <div class="min-w-0 flex-1">
+            <h3 class="text-base font-extrabold text-white leading-tight">${escHtml(it.name)}</h3>
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+              <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 ${r.text}">
+                <span class="w-1.5 h-1.5 rounded-full ${r.dot}"></span>${r.label}
+              </span>
+              ${it.type ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">${escHtml(it.type)}</span>` : ''}
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${it.tier ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-800 text-slate-300'}">${it.tier ? 'Tier ' + (TIER_ROMAN[it.tier] || it.tier) : 'Any Tier'}</span>
+              ${it.years > 0 ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">${it.years}y Jail</span>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <p class="text-xs sm:text-[13px] text-slate-300 leading-relaxed bg-obsidian/70 rounded-xl p-3 border border-slate-800">${escHtml(it.desc)}</p>
+
+        <!-- Unlock & Buy Controls -->
+        <div class="space-y-2">
+          <button type="button" data-action="toggle-unlock" data-id="${escHtml(it.id)}"
+            class="w-full rounded-xl border px-3.5 py-2.5 flex items-center justify-between transition cursor-pointer ${
+              u ? 'bg-lime-400/15 border-lime-400/65' : 'bg-obsidian border-slate-800 hover:border-lime-400/40'
+            }">
+            <div class="text-left">
+              <div class="text-[10px] font-bold uppercase text-lime-400">Unlock (Research)</div>
+              <div class="text-sm font-extrabold tabular-nums text-white">${it.unlockCost === 0 ? 'Free ($0)' : fmtMoney(it.unlockCost)}</div>
+            </div>
+            <span class="w-6 h-6 rounded-lg border flex items-center justify-center ${u ? 'bg-lime-400 border-lime-300 text-slate-950' : 'border-slate-600 text-transparent'}">
+              <i data-lucide="check" class="w-4 h-4 stroke-[3]"></i>
+            </span>
+          </button>
+
+          <div class="rounded-xl border px-3.5 py-2.5 space-y-2 transition ${b ? 'bg-amber-400/15 border-amber-400/65' : 'bg-obsidian border-slate-800 hover:border-amber-400/40'}">
+            <button type="button" data-action="toggle-buy" data-id="${escHtml(it.id)}" class="w-full flex items-center justify-between cursor-pointer">
+              <div class="text-left">
+                <div class="text-[10px] font-bold uppercase text-amber-400">Buy (Black Market)${b && q > 1 ? ' ×' + q : ''}</div>
+                <div class="text-sm font-extrabold tabular-nums text-white">${fmtMoney(b ? it.buyPrice * q : it.buyPrice)}</div>
+              </div>
+              <span class="w-6 h-6 rounded-lg border flex items-center justify-center ${b ? 'bg-amber-400 border-amber-300 text-slate-950' : 'border-slate-600 text-transparent'}">
+                <i data-lucide="check" class="w-4 h-4 stroke-[3]"></i>
+              </span>
+            </button>
+
+            ${b ? `
+              <div class="flex items-center justify-between pt-2 border-t border-amber-500/20 text-xs">
+                <span class="text-amber-200/80 tabular-nums">${fmtMoney(it.buyPrice)} each</span>
+                <div class="inline-flex items-center gap-1.5">
+                  <button type="button" data-action="qty-dec" data-id="${escHtml(it.id)}" class="w-6 h-6 rounded-md bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-bold cursor-pointer">−</button>
+                  <span class="w-6 text-center font-bold text-white tabular-nums">${q}</span>
+                  <button type="button" data-action="qty-inc" data-id="${escHtml(it.id)}" class="w-6 h-6 rounded-md bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-bold cursor-pointer">+</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        ${(it.requires && it.requires.length > 0) ? `
+          <div>
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Prerequisites</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${it.requires.map(rid => {
+                const p = ITEMS_BY_ID.get(rid);
+                if (!p) return '';
+                const pDone = state.checkedUnlock.has(rid);
+                return `<button type="button" data-jump-node="${escHtml(rid)}" class="px-2 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                  pDone ? 'bg-lime-400/15 border-lime-400/50 text-lime-300' : 'bg-obsidian border-slate-700 text-slate-300 hover:border-slate-500'
+                }">${escHtml(p.name)}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- Specs & Stats -->
+        <div>
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Stats &amp; Info</div>
+          <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+            ${it.size ? `<div class="px-2.5 py-1.5 rounded-lg bg-obsidian border border-slate-800"><span class="text-slate-500">Size:</span> <strong class="text-slate-200">${escHtml(it.size)}</strong></div>` : ''}
+            ${it.sellPrice ? `<div class="px-2.5 py-1.5 rounded-lg bg-obsidian border border-slate-800"><span class="text-slate-500">Sell:</span> <strong class="text-emerald-300 tabular-nums">${fmtMoney(it.sellPrice)}</strong></div>` : ''}
+            ${it.stack ? `<div class="px-2.5 py-1.5 rounded-lg bg-obsidian border border-slate-800"><span class="text-slate-500">Stack:</span> <strong class="text-slate-200">${escHtml(it.stack)}</strong></div>` : ''}
+            ${(it.stats || []).map(st => `<div class="px-2.5 py-1.5 rounded-lg bg-obsidian border border-slate-800 truncate" title="${escHtml(st[0])}: ${escHtml(st[1])}"><span class="text-slate-500">${escHtml(st[0])}:</span> <strong class="text-slate-200">${escHtml(st[1])}</strong></div>`).join('')}
+          </div>
+        </div>
+      `;
+
+      drawer.classList.remove('hidden');
+      drawer.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function renderBreakdownModal() {
+      const totals = computeTotals();
+      const body = document.getElementById('breakdownBody');
+      const catRows = TREE.categories.map(cat => {
+        const cb = totals.byCategory[cat.id];
+        const sum = cb.unlockTotal + cb.buyTotal;
+        if (sum === 0 && cb.unlockCount === 0 && cb.buyCount === 0) return '';
+        return `
+          <tr class="border-b border-slate-800/80 last:border-0">
+            <td class="py-2.5 pr-3 font-semibold text-white">${escHtml(cat.label)}</td>
+            <td class="py-2.5 px-2 text-right tabular-nums text-lime-300">${fmtMoney(cb.unlockTotal)} <span class="text-[11px] text-slate-500">(${cb.unlockCount})</span></td>
+            <td class="py-2.5 px-2 text-right tabular-nums text-amber-300">${fmtMoney(cb.buyTotal)} <span class="text-[11px] text-slate-500">(${cb.buyUnits})</span></td>
+            <td class="py-2.5 pl-2 text-right tabular-nums font-bold text-white">${fmtMoney(sum)}</td>
+          </tr>
+        `;
+      }).filter(Boolean).join('');
+
+      const selectedItems = TREE.items.filter(it => state.checkedUnlock.has(it.id) || state.checkedBuy.has(it.id));
+
+      body.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="rounded-xl bg-obsidian border border-lime-500/30 p-3.5">
+            <div class="text-[11px] font-bold uppercase text-lime-400">Unlock Total (${totals.unlockCount})</div>
+            <div class="mt-1 text-xl font-extrabold text-lime-300 tabular-nums">${fmtMoney(totals.unlockTotal)}</div>
+          </div>
+          <div class="rounded-xl bg-obsidian border border-amber-500/30 p-3.5">
+            <div class="text-[11px] font-bold uppercase text-amber-400">Buy Total (${totals.buyUnits} units)</div>
+            <div class="mt-1 text-xl font-extrabold text-amber-300 tabular-nums">${fmtMoney(totals.buyTotal)}</div>
+          </div>
+          <div class="rounded-xl bg-obsidian border border-slate-600 p-3.5">
+            <div class="text-[11px] font-bold uppercase text-slate-300">Grand Total Dirty Cash</div>
+            <div class="mt-1 text-xl font-extrabold text-white tabular-nums">${fmtMoney(totals.grandTotal)}</div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 text-xs">
+          <span class="px-3 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">
+            Max Settlement Tier Required: ${totals.maxTier ? 'Tier ' + TIER_ROMAN[totals.maxTier] : 'Any / None'}
+          </span>
+          <span class="px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-semibold">
+            Max Jail Time Required: ${totals.maxYears} years
+          </span>
+        </div>
+
+        ${selectedItems.length === 0 ? `
+          <div class="rounded-xl bg-obsidian border border-slate-800 p-8 text-center text-sm text-slate-400">
+            No items ticked yet. Tick Unlock or Buy under any node in Larry's Tree to build your plan.
+          </div>
+        ` : `
+          <div class="rounded-xl bg-obsidian border border-slate-800 overflow-hidden">
+            <div class="px-4 py-2.5 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-400">Cost by Shipment Tree</div>
+            <div class="overflow-x-auto px-4">
+              <table class="w-full text-xs">
+                <thead>
+                  <tr class="text-slate-500 border-b border-slate-800">
+                    <th class="py-2 pr-3 text-left font-semibold">Tree</th>
+                    <th class="py-2 px-2 text-right font-semibold text-lime-400">Unlock</th>
+                    <th class="py-2 px-2 text-right font-semibold text-amber-400">Buy</th>
+                    <th class="py-2 pl-2 text-right font-semibold text-slate-300">Subtotal</th>
+                  </tr>
+                </thead>
+                <tbody>${catRows}</tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-obsidian border border-slate-800 overflow-hidden">
+            <div class="px-4 py-2.5 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-400">Ticked Items (${selectedItems.length})</div>
+            <div class="divide-y divide-slate-800/80 max-h-60 overflow-y-auto px-4">
+              ${selectedItems.map(it => {
+                const u = state.checkedUnlock.has(it.id);
+                const b = state.checkedBuy.has(it.id);
+                const q = getQty(it.id);
+                return `
+                  <div class="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <img src="${ICON_BASE + encodeURIComponent(it.icon)}.webp" alt="" referrerpolicy="no-referrer" onerror="handleImgError(this)" class="w-6 h-6 object-contain shrink-0" />
+                      <span class="font-semibold text-white truncate">${escHtml(it.name)}</span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0 tabular-nums">
+                      ${u ? `<span class="px-2 py-0.5 rounded bg-lime-400/15 text-lime-300 font-semibold">U: ${fmtMoney(it.unlockCost)}</span>` : ''}
+                      ${b ? `
+                        <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 font-semibold">
+                          <span>B: ${fmtMoney(it.buyPrice * q)}</span>
+                          <button type="button" data-action="modal-qty-dec" data-id="${escHtml(it.id)}" class="ml-1 w-4 h-4 rounded bg-slate-900 text-amber-300 font-bold cursor-pointer">−</button>
+                          <span class="text-white">${q}</span>
+                          <button type="button" data-action="modal-qty-inc" data-id="${escHtml(it.id)}" class="w-4 h-4 rounded bg-slate-900 text-amber-300 font-bold cursor-pointer">+</button>
+                        </div>
+                      ` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `}
+      `;
+    }
+
+    function updateUI() {
+      const totals = computeTotals();
+      renderSummary(totals);
+      renderBranchBar();
+      renderFilterStyles();
+      renderWires();
+      updateNodesVisuals(totals);
+      if (state.selectedId) renderInspector();
+      if (!document.getElementById('breakdownModal').classList.contains('hidden')) renderBreakdownModal();
+    }
+
+    // Camera controls
+    const viewportEl = document.getElementById('viewport');
+    const worldEl = document.getElementById('world');
+
+    function applyTransform(smooth = false) {
+      worldEl.classList.toggle('smooth', smooth);
+      worldEl.style.transform = `translate(${state.tx}px, ${state.ty}px) scale(${state.scale})`;
+      document.getElementById('zoomLabel').textContent = Math.round(state.scale * 100) + '%';
+    }
+
+    function focusBounds(minX, maxX, minY, maxY, pad = 110, maxScale = 0.95) {
+      const rect = viewportEl.getBoundingClientRect();
+      const vw = Math.max(320, rect.width);
+      const vh = Math.max(300, rect.height);
+      const bw = Math.max(300, (maxX - minX) + pad * 2);
+      const bh = Math.max(300, (maxY - minY) + pad * 2);
+      const s = Math.min(maxScale, Math.max(0.18, Math.min(vw / bw, vh / bh)));
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      state.scale = s;
+      state.tx = vw / 2 - cx * s;
+      state.ty = vh / 2 - cy * s;
+      applyTransform(true);
+    }
+
+    function centerOnLarry() {
+      state.activeBranch = null;
+      const rect = viewportEl.getBoundingClientRect();
+      const s = rect.width < 640 ? 0.45 : 0.62;
+      state.scale = s;
+      state.tx = rect.width / 2 - TREE.larry.x * s;
+      state.ty = rect.height / 2 - SPINE_Y * s;
+      applyTransform(true);
+      renderBranchBar();
+    }
+
+    function fitAll() {
+      state.activeBranch = null;
+      const xs = TREE.items.map(it => it.x);
+      const ys = TREE.items.map(it => it.y);
+      focusBounds(Math.min(...xs) - 80, Math.max(...xs) + 80, Math.min(...ys) - 90, Math.max(...ys) + 90, 60, 0.85);
+      renderBranchBar();
+    }
+
+    function jumpToBranch(catId) {
+      const cat = CATS_BY_ID.get(catId);
+      if (!cat) return;
+      state.activeBranch = catId;
+      const items = TREE.items.filter(it => it.category === catId);
+      const cy = cat.up ? CAT_Y_UP : CAT_Y_DOWN;
+      const xs = [cat.x, ...items.map(it => it.x)];
+      const ys = [cy, ...items.map(it => it.y)];
+      focusBounds(Math.min(...xs) - 90, Math.max(...xs) + 90, Math.min(...ys) - 100, Math.max(...ys) + 100, 70, 0.88);
+      renderBranchBar();
+    }
+
+    function jumpToNode(id) {
+      const it = ITEMS_BY_ID.get(id);
+      if (!it) return;
+      state.selectedId = id;
+      const rect = viewportEl.getBoundingClientRect();
+      const s = Math.max(state.scale, 0.82);
+      state.scale = Math.min(1.15, s);
+      // Slight left offset on desktop so inspector drawer doesn't cover the focused node
+      const xOffset = rect.width >= 640 ? -140 : 0;
+      state.tx = rect.width / 2 + xOffset - it.x * state.scale;
+      state.ty = rect.height / 2 - it.y * state.scale;
+      applyTransform(true);
+      updateUI();
+    }
+
+    function zoomAround(factor, clientX, clientY) {
+      const rect = viewportEl.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+      const nextScale = Math.min(1.45, Math.max(0.18, state.scale * factor));
+      const ratio = nextScale / state.scale;
+      state.tx = px - (px - state.tx) * ratio;
+      state.ty = py - (py - state.ty) * ratio;
+      state.scale = nextScale;
+      applyTransform(false);
+    }
+
+    // Mouse / Touch Pan & Zoom
+    let isDragging = false;
+    let dragStartX = 0, dragStartY = 0, origTx = 0, origTy = 0;
+
+    viewportEl.addEventListener('pointerdown', e => {
+      if (e.target.closest('button, a, input, select')) return;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      origTx = state.tx;
+      origTy = state.ty;
+      viewportEl.classList.add('dragging');
+      viewportEl.setPointerCapture(e.pointerId);
+    });
+
+    viewportEl.addEventListener('pointermove', e => {
+      if (!isDragging) return;
+      state.tx = origTx + (e.clientX - dragStartX);
+      state.ty = origTy + (e.clientY - dragStartY);
+      applyTransform(false);
+    });
+
+    viewportEl.addEventListener('pointerup', e => {
+      if (!isDragging) return;
+      isDragging = false;
+      viewportEl.classList.remove('dragging');
+      try { viewportEl.releasePointerCapture(e.pointerId); } catch (err) {}
+    });
+
+    viewportEl.addEventListener('wheel', e => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      zoomAround(factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    // Copy summary
+    function copyPlanSummary() {
+      const totals = computeTotals();
+      const lines = [
+        "ROB RUN — Larry's Tree Plan",
+        '===========================',
+        `Unlock Total (${totals.unlockCount} items): ${fmtMoney(totals.unlockTotal)}`,
+        `Buy Total (${totals.buyUnits} units): ${fmtMoney(totals.buyTotal)}`,
+        `Grand Total Dirty Cash: ${fmtMoney(totals.grandTotal)}`,
+        `Requirements: ${totals.maxTier ? 'Tier ' + TIER_ROMAN[totals.maxTier] : 'Any Tier'} | ${totals.maxYears} yrs jail time`,
+        ''
+      ];
+      TREE.items.forEach(it => {
+        const u = state.checkedUnlock.has(it.id);
+        const b = state.checkedBuy.has(it.id);
+        if (!u && !b) return;
+        const parts = [];
+        if (u) parts.push(`Unlock ${fmtMoney(it.unlockCost)}`);
+        if (b) parts.push(`Buy x${getQty(it.id)} (${fmtMoney(it.buyPrice * getQty(it.id))})`);
+        lines.push(`- ${it.name}: ${parts.join(' + ')}`);
+      });
+      const text = lines.join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast('Plan copied to clipboard')).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast('Plan copied to clipboard'); } catch (e) { showToast('Copy failed'); }
+      document.body.removeChild(ta);
+    }
+
+    function openModal() {
+      renderBreakdownModal();
+      const m = document.getElementById('breakdownModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function closeModal() {
+      const m = document.getElementById('breakdownModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function resetAll() {
+      state.checkedUnlock.clear();
+      state.checkedBuy.clear();
+      state.buyQty = {};
+      saveState();
+      updateUI();
+      showToast('All selections cleared');
+    }
+
+    // Delegated Clicks inside Tree Canvas
+    document.getElementById('nodesLayer').addEventListener('click', e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+      const cat = btn.dataset.cat;
+
+      if (action === 'toggle-unlock') toggleUnlock(id);
+      else if (action === 'toggle-buy') toggleBuy(id);
+      else if (action === 'inspect') {
+        state.selectedId = (state.selectedId === id) ? null : id;
+        updateUI();
+      } else if (action === 'branch-tick-u') {
+        const items = TREE.items.filter(it => it.category === cat);
+        items.forEach(it => state.checkedUnlock.add(it.id));
+        saveState();
+        updateUI();
+        showToast(`Ticked all unlocks in ${CATS_BY_ID.get(cat)?.label}`);
+      } else if (action === 'branch-tick-b') {
+        const items = TREE.items.filter(it => it.category === cat);
+        items.forEach(it => { state.checkedBuy.add(it.id); if (!state.buyQty[it.id]) state.buyQty[it.id] = 1; });
+        saveState();
+        updateUI();
+        showToast(`Ticked all buys in ${CATS_BY_ID.get(cat)?.label}`);
+      } else if (action === 'branch-clear') {
+        const items = TREE.items.filter(it => it.category === cat);
+        items.forEach(it => { state.checkedUnlock.delete(it.id); state.checkedBuy.delete(it.id); });
+        saveState();
+        updateUI();
+        showToast(`Cleared ${CATS_BY_ID.get(cat)?.label}`);
+      }
+    });
+
+    // Delegated Clicks in Inspector Drawer
+    document.getElementById('inspectorBody').addEventListener('click', e => {
+      const jump = e.target.closest('[data-jump-node]');
+      if (jump) { jumpToNode(jump.dataset.jumpNode); return; }
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+      if (action === 'toggle-unlock') toggleUnlock(id);
+      else if (action === 'toggle-buy') toggleBuy(id);
+      else if (action === 'qty-inc') adjustQty(id, 1);
+      else if (action === 'qty-dec') adjustQty(id, -1);
+    });
+
+    // Delegated Clicks in Breakdown Modal
+    document.getElementById('breakdownBody').addEventListener('click', e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      if (btn.dataset.action === 'modal-qty-inc') adjustQty(btn.dataset.id, 1);
+      else if (btn.dataset.action === 'modal-qty-dec') adjustQty(btn.dataset.id, -1);
+    });
+
+    // Branch Bar clicks
+    document.getElementById('branchBar').addEventListener('click', e => {
+      const btn = e.target.closest('[data-jump-branch]');
+      if (!btn) return;
+      jumpToBranch(btn.dataset.jumpBranch);
+    });
+
+    // Search & Dropdown
+    const searchInput = document.getElementById('searchInput');
+    searchInput.addEventListener('input', e => {
+      state.search = e.target.value;
+      updateUI();
+      renderSearchDropdown();
+    });
+    document.getElementById('clearSearchBtn').addEventListener('click', () => {
+      state.search = '';
+      searchInput.value = '';
+      updateUI();
+      renderSearchDropdown();
+    });
+    document.getElementById('searchDropdown').addEventListener('click', e => {
+      const btn = e.target.closest('[data-jump-node]');
+      if (!btn) return;
+      document.getElementById('searchDropdown').classList.add('hidden');
+      jumpToNode(btn.dataset.jumpNode);
+    });
+    document.addEventListener('click', e => {
+      if (!e.target.closest('#searchInput') && !e.target.closest('#searchDropdown')) {
+        document.getElementById('searchDropdown').classList.add('hidden');
+      }
+    });
+
+    // Filters & Controls
+    document.querySelectorAll('.tier-btn').forEach(btn => {
+      btn.addEventListener('click', () => { state.tier = btn.dataset.tier; updateUI(); });
+    });
+    document.getElementById('selectionFilter').addEventListener('change', e => {
+      state.selectionFilter = e.target.value;
+      updateUI();
+    });
+    document.getElementById('autoPrereqsToggle').addEventListener('change', e => {
+      state.autoPrereqs = e.target.checked;
+      saveState();
+      showToast(state.autoPrereqs ? 'Auto-prerequisites ON' : 'Auto-prerequisites OFF');
+    });
+
+    document.getElementById('zoomInBtn').addEventListener('click', () => {
+      const r = viewportEl.getBoundingClientRect();
+      zoomAround(1.2, r.left + r.width / 2, r.top + r.height / 2);
+    });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => {
+      const r = viewportEl.getBoundingClientRect();
+      zoomAround(0.82, r.left + r.width / 2, r.top + r.height / 2);
+    });
+    document.getElementById('centerLarryBtn').addEventListener('click', centerOnLarry);
+    document.getElementById('fitAllBtn').addEventListener('click', fitAll);
+
+    document.getElementById('closeInspectorBtn').addEventListener('click', () => {
+      state.selectedId = null;
+      updateUI();
+    });
+    document.getElementById('openBreakdownBtn').addEventListener('click', openModal);
+    document.getElementById('closeBreakdownBtn').addEventListener('click', closeModal);
+    document.getElementById('closeBreakdownFooterBtn').addEventListener('click', closeModal);
+    document.getElementById('copyPlanBtn').addEventListener('click', copyPlanSummary);
+    document.getElementById('resetAllBtn').addEventListener('click', resetAll);
+    document.getElementById('modalResetBtn').addEventListener('click', resetAll);
+    document.getElementById('breakdownModal').addEventListener('click', e => {
+      if (e.target.id === 'breakdownModal') closeModal();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        closeModal();
+        if (state.selectedId) { state.selectedId = null; updateUI(); }
+      }
+    });
+
+    // Boot
+    loadState();
+    buildTreeDOM();
+    updateUI();
+    requestAnimationFrame(() => centerOnLarry());
+  </script>
+</body>
+</html>
